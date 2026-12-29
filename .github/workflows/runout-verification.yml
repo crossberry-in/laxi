@@ -1,0 +1,137 @@
+name: Runout verification
+
+# Temporary verification scaffolding for the std.runout() change (ea17eff).
+# Dispatch-only; mirrors the canonical CI recipe in ci.yml (pinned seed ->
+# stage-1 build -> laxi load -> explicit test-file lists) on standard GitHub
+# runners. Removed once verification is complete; not variation of ci.yml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runout-verification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-x86_64:
+    name: Runout verification (linux-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      LAXI_CACHE_DIR: ${{ runner.temp }}/pr-cache
+      LAXI_TEST_TIMEOUT_MS: "240000"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/
+      - name: Install clang-23, lld-23, libclang-rt-23-dev
+        uses: ./.github/actions/install-clang-23
+        with:
+          packages: 'clang-23 lld-23 libclang-rt-23-dev'
+      - name: Header
+        run: bash tools/runout-verification.sh header
+      - name: Fetch pinned seed v0.0.26 (SHA-256 verified)
+        env:
+          LAXI_RELEASE_REPO: anomalyco/blood
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/runout-verification.sh seed linux-x86_64
+      - name: Seed builds stage-1 compiler; stage-1 seals std-store
+        timeout-minutes: 120
+        run: bash tools/runout-verification.sh build
+      - name: Stage-1 loads this checkout
+        timeout-minutes: 60
+        run: bash tools/runout-verification.sh load
+      - name: Requested suites (stdio, service_guess, new, parser)
+        timeout-minutes: 120
+        run: bash tools/runout-verification.sh requested
+      - name: Gate 3a — full compiler/own suite (incl. sig_crossing)
+        timeout-minutes: 120
+        run: bash tools/runout-verification.sh own
+      - name: CI focused set + std service-wiring regression
+        timeout-minutes: 90
+        run: bash tools/runout-verification.sh focused
+      - name: Spec programs on real stdout (template, spec, matrix, broken output)
+        timeout-minutes: 60
+        run: bash tools/runout-verification.sh spec
+      - name: Regression — full std/ test files
+        timeout-minutes: 200
+        run: bash tools/runout-verification.sh std
+      - name: Regression — compiler/ test files outside own/ and syntax/
+        timeout-minutes: 200
+        run: bash tools/runout-verification.sh compiler-rest
+      - name: Final tree step (apps-dependent parser files, non-Show refusal)
+        timeout-minutes: 90
+        run: bash tools/runout-verification.sh final-tree
+      - name: Summary (job gate)
+        if: always()
+        env:
+          EXPECTED_SUITES: "load,stdio-tests,service-guess-tests,new-template-tests,parser-tests,compiler-own-gate3a,ci-focused-set,std-service-wiring,spec-template,spec-program,spec-matrix,spec-broken-output,std-full-regression-a,std-full-regression-b,compiler-rest-regression-a,compiler-rest-regression-b,parser-apps-files,nonshow-refusal"
+        run: bash tools/runout-verification.sh summary
+      - name: Upload verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runout-verification-logs-x86_64
+          path: ${{ runner.temp }}/runout-verification/
+          if-no-files-found: warn
+          retention-days: 30
+
+  verify-arm64:
+    name: Runout verification (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    env:
+      LAXI_CACHE_DIR: ${{ runner.temp }}/pr-cache
+      LAXI_TEST_TIMEOUT_MS: "240000"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/
+      - name: Install clang-23, lld-23, libclang-rt-23-dev
+        uses: ./.github/actions/install-clang-23
+        with:
+          packages: 'clang-23 lld-23 libclang-rt-23-dev'
+      - name: Header
+        run: bash tools/runout-verification.sh header
+      - name: Fetch pinned seed v0.0.26 (SHA-256 verified)
+        env:
+          LAXI_RELEASE_REPO: anomalyco/blood
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/runout-verification.sh seed linux-arm64
+      - name: Seed builds stage-1 compiler; stage-1 seals std-store
+        timeout-minutes: 120
+        run: bash tools/runout-verification.sh build
+      - name: Stage-1 loads this checkout
+        timeout-minutes: 60
+        run: bash tools/runout-verification.sh load
+      - name: Requested suites (stdio, service_guess, new, parser)
+        timeout-minutes: 120
+        run: bash tools/runout-verification.sh requested
+      - name: Gate 3a — full compiler/own suite (incl. sig_crossing)
+        timeout-minutes: 120
+        run: bash tools/runout-verification.sh own
+      - name: Spec programs on real stdout (template, spec, matrix, broken output)
+        timeout-minutes: 60
+        run: bash tools/runout-verification.sh spec
+      - name: Summary (job gate)
+        if: always()
+        env:
+          EXPECTED_SUITES: "load,stdio-tests,service-guess-tests,new-template-tests,parser-tests,compiler-own-gate3a,spec-template,spec-program,spec-matrix,spec-broken-output"
+        run: bash tools/runout-verification.sh summary
+      - name: Upload verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runout-verification-logs-arm64
+          path: ${{ runner.temp }}/runout-verification/
+          if-no-files-found: warn
+          retention-days: 30
