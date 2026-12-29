@@ -35,6 +35,7 @@ fail_with_log() { # phase logfile — emit first diagnostics + tail as an error 
   local tail_text
   tail_text=$({
     grep -m 30 -E 'rejected|error:|Error|failed' "$log" 2>/dev/null
+    grep -E 'DIAG|undefined symbol:' "$log" 2>/dev/null | head -n 40
     echo '...[tail]...'
     tail -n 8 "$log" 2>/dev/null
   } | cut -c1-300)
@@ -213,8 +214,18 @@ PYEOF
         2>&1 | tee "$LOGDIR/stage1-build2.log"
       if [ "${PIPESTATUS[0]}" -ne 0 ]; then
         {
-          echo "--- shim build diagnostics ---"
-          echo "undefined symbols: $(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build2.log" | sort -u | tr '\n' ' ')"
+          echo "DIAG shim-build diagnostics:"
+          echo "DIAG undefined symbols: $(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build2.log" | sort -u | tr '\n' ' ')"
+          if clang -c "$ws/bridge_shim.c" -o "$RUNNER_TEMP/bridge_shim.o" 2>&1; then
+            echo "DIAG shim object symbols:"; nm "$RUNNER_TEMP/bridge_shim.o" 2>&1 | head -n 20
+          else
+            echo "DIAG shim manual compile FAILED"
+          fi
+          echo "DIAG seed dir listing:"; ls "$RUNNER_TEMP/seed" 2>&1
+          echo "DIAG seed prelude blood_* symbols:"
+          nm "$RUNNER_TEMP"/seed/* 2>/dev/null | grep -E "blood_arg|blood_rt_run_job|__blood_rt_thread_init" | head -n 10
+          echo "DIAG objects mentioning bridge_shim in cache:"
+          find "$RUNNER_TEMP/pr-cache" /home/runner/.cache -iname '*bridge*' 2>/dev/null | head -n 10
           echo "--- bridge_shim.c:"; cat "$ws/bridge_shim.c"
           echo "--- staged package.blood (tail):"; tail -n 15 "$ws/package.blood"
         } >> "$LOGDIR/stage1-build2.log"
