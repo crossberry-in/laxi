@@ -388,7 +388,7 @@ else
     else
         bad "Windows README template does not list THIRD-PARTY-NOTICES.md"
     fi
-    if grep -qF 'https://anoma.ly/release/%TOOL%/cli/%CHANNEL%.json' "$win_tpl"; then
+    if grep -qF 'https://github.com/crossberry-in/laxi/releases' "$win_tpl"; then
         pass "Windows README template links the channel manifest"
     else
         bad "Windows README template does not link the channel manifest"

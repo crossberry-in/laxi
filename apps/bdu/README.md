@@ -19,7 +19,7 @@ pure Laxi.
 ## Run
 
 Install it with `brew install crossberry-in/tap/bdu`, `yay -S bdu-bin` on Arch, or an archive from
-[Anomaly Releases](https://anoma.ly/release/bdu/cli/stable.json), then:
+[Laxi Releases](https://github.com/crossberry-in/laxi/releases/bdu), then:
 
 ```sh
 bdu [OPTIONS] [PATH...]

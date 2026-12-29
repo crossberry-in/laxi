@@ -14,7 +14,7 @@ bsort --version
 
 Release archives for macOS arm64, Linux arm64, Linux x86-64 (`linux-x64` needs AVX2,
 `linux-x64-baseline` runs anywhere), and Windows x86-64 are listed in
-https://anoma.ly/release/bsort/cli/stable.json.
+https://github.com/crossberry-in/laxi/releases/bsort.
 
 ## Run
 

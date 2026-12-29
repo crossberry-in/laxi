@@ -4,7 +4,7 @@
 
 **一门快得离谱、能构建一切的语言。**
 
-[官网](https://github.com/crossberry-in/laxi) · [快速开始](#快速开始) · [指南](docs/guide/README.md) · [示例](examples/README.md)
+[GitHub](https://github.com/crossberry-in/laxi) · [快速开始](#快速开始) · [指南](docs/guide/README.md) · [示例](examples/README.md)
 
 </div>
 

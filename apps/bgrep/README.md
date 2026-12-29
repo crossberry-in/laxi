@@ -26,7 +26,7 @@ notes.md:TODO later
 
 - Homebrew: `brew install crossberry-in/tap/bgrep`
 - Arch Linux: `yay -S bgrep-bin`
-- An archive from [Anomaly Releases](https://anoma.ly/release/bgrep/cli/stable.json)
+- An archive from [Laxi Releases](https://github.com/crossberry-in/laxi/releases/bgrep)
 
 Builds exist for `linux-x64`, `linux-x64-baseline`, `linux-arm64`, `macos-arm64` and
 `windows-x64`. The `linux-x64` build needs a CPU with AVX2 (x86-64-v3). Use
