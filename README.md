@@ -1,24 +1,4 @@
-<div align="center">
 
-<img src="docs/assets/laxi.svg" alt="Laxi" width="320">
-
-**A stupidly fast language for building anything.**
-
-[GitHub](https://github.com/crossberry-in/laxi) · [Get started](#get-started) · [Guide](docs/guide/README.md) · [Examples](examples/README.md)
-
-</div>
-
-<p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a>
-</p>
-
-https://github.com/user-attachments/assets/57507bdd-90f0-4909-9957-9301376fa681
-
-> [!WARNING]
-> **Laxi is early pre-alpha and will change a lot, with no backward compatibility before 1.0.**
-> The ownership checker has [known gaps](.github/SECURITY.md#what-laxi-does-and-doesnt-protect). The cryptography and TLS are unaudited. **Do not use them in production.**
 
 Laxi is a general-purpose programming language. It compiles to native code and WebAssembly.
 
