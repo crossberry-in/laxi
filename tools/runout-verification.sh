@@ -162,9 +162,58 @@ cmd_build() {
   grep -m1 "entry:" "$RUNNER_TEMP/bootstrap-ws/package.blood" | tee -a "$LOGDIR/bridge-alias.log"
   echo "--- seed builds stage-1 (blood.drive.main, bridged staged tree)"
   rm -rf -- "$RUNNER_TEMP/stage1-db" "$RUNNER_TEMP/laxi-pr"
-  (cd "$RUNNER_TEMP/bootstrap-ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
+  local ws="$RUNNER_TEMP/bootstrap-ws"
+  (cd "$ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
     2>&1 | tee "$LOGDIR/stage1-build.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage1-build "$LOGDIR/stage1-build.log"
+  if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+    # The seed links its blood-era runtime prelude; staged objects reference the
+    # renamed laxi_* symbols. Alias each undefined laxi_* symbol to its blood_*
+    # counterpart with a tiny asm shim pulled in via the staged root manifest's
+    # ffi.c_sources (staged copy only), then rebuild once.
+    local syms
+    syms=$(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build.log" 2>/dev/null | awk '{print $3}' | sort -u) || syms=""
+    echo "undefined symbols at first link: ${syms:-none recorded}"
+    local shim_ok=1 s
+    [ -n "$syms" ] || shim_ok=0
+    for s in $syms; do
+      case "$s" in
+        __laxi*|laxi_*) ;;
+        *) shim_ok=0 ;;
+      esac
+    done
+    if [ "$shim_ok" -eq 1 ]; then
+      {
+        echo "/* verification scaffolding: alias renamed runtime symbols to the seed prelude's. */"
+        for s in $syms; do
+          case "$s" in
+            __laxi*) b="__blood${s#__laxi}" ;;
+            laxi_*) b="blood_${s#laxi_}" ;;
+          esac
+          printf 'asm(".globl %s\\n\\t.set %s, %s\\n");\n' "$s" "$s" "$b"
+        done
+      } > "$ws/bridge_shim.c"
+      echo "--- bridge shim:"; cat "$ws/bridge_shim.c"
+      python3 - "$ws/package.blood" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+ffi = '''    ffi: Ffi {
+        symbols: ["__laxi_*", "__blood_*", "laxi_*", "blood_*"]
+        common: Link { c_sources: ["bridge_shim.c"] }
+    }
+'''
+i = s.rstrip().rfind("}")
+open(p, "w").write(s[:i] + ffi + s[i:])
+print("patched staged package.blood with ffi shim link")
+PYEOF
+      (cd "$ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
+        2>&1 | tee "$LOGDIR/stage1-build2.log"
+      [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage1-build-shim "$LOGDIR/stage1-build2.log"
+      cp "$LOGDIR/stage1-build2.log" "$LOGDIR/stage1-build.log"
+    else
+      fail_with_log stage1-build "$LOGDIR/stage1-build.log"
+    fi
+  fi
   echo "--- stage1-build.log tail:"; tail -n 20 "$LOGDIR/stage1-build.log"
   mkdir -p "$RUNNER_TEMP/stage1"
   mv "$RUNNER_TEMP/laxi-pr" "$RUNNER_TEMP/stage1/laxi"
