@@ -183,30 +183,39 @@ cmd_build() {
       esac
     done
     if [ "$shim_ok" -eq 1 ]; then
+      # Tail-jump stubs: .set aliases to undefined symbols are dropped by the
+      # assembler, and C forwarding would presume signatures. A jmp stub is
+      # ABI-transparent (all three symbols are extern fns).
+      local jmp
+      case "$(uname -m)" in
+        aarch64|arm64) jmp="b" ;;
+        *) jmp="jmp" ;;
+      esac
       {
-        echo "/* verification scaffolding: alias renamed runtime symbols to the seed prelude's. */"
+        echo "/* verification scaffolding: forward renamed runtime symbols to the seed prelude's. */"
         for s in $syms; do
           case "$s" in
             __laxi*) b="__blood${s#__laxi}" ;;
             laxi_*) b="blood_${s#laxi_}" ;;
           esac
-          printf 'asm(".globl %s\\n\\t.set %s, %s\\n");\n' "$s" "$s" "$b"
+          printf 'asm(".text\\n.globl %s\\n%s:\\n %s %s\\n");\n' "$s" "$s" "$jmp" "$b"
         done
       } > "$ws/bridge_shim.c"
       echo "--- bridge shim:"; cat "$ws/bridge_shim.c"
       clang -c "$ws/bridge_shim.c" -o "$ws/bridge_shim.o" || fail_with_log shim-compile "$LOGDIR/stage1-build.log"
       echo "DIAG shim object (driver-built):"; nm "$ws/bridge_shim.o" 2>&1 | sed 's/^/DIAG nm: /'
-      python3 - "$ws/package.blood" "$ws/bridge_shim.o" <<'PYEOF'
+      python3 - "$ws/package.blood" <<'PYEOF'
 import sys
-p, obj = sys.argv[1], sys.argv[2]
+p = sys.argv[1]
 s = open(p).read()
 # ld_flags passes the prebuilt shim object straight to the link driver,
 # bypassing c_sources native-unit merging (which did not reach the link).
+# Paths in ld_flags must stay inside the package: relative name only.
 ffi = '''    ffi: Ffi {
         symbols: ["__laxi_*", "__blood_*", "laxi_*", "blood_*"]
-        common: Link { ld_flags: ["%s"] }
+        common: Link { ld_flags: ["bridge_shim.o"] }
     }
-''' % obj
+'''
 i = s.rstrip().rfind("}")
 s = s[:i] + ffi + s[i:]
 open(p, "w").write(s)
