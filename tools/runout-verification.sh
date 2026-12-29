@@ -237,7 +237,9 @@ PYEOF2
   sha256sum "$RUNNER_TEMP/stage1/laxi" | tee -a "$LOGDIR/stage1-build.log"
   echo "--- stage-1 seals std-store"
   rm -rf -- "$RUNNER_TEMP/pr-std-store"
-  "$RUNNER_TEMP/stage1/laxi" build --std-store "$RUNNER_TEMP/pr-std-store" 2>&1 | tee "$LOGDIR/std-store.log"
+  # LAXI_QUERY_PROFILE=1: certify prints its unsettled-wave sample (member,
+  # stage, why) only when profiling is on; harmless otherwise.
+  LAXI_QUERY_PROFILE=1 "$RUNNER_TEMP/stage1/laxi" build --std-store "$RUNNER_TEMP/pr-std-store" 2>&1 | tee "$LOGDIR/std-store.log"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log std-store-seal "$LOGDIR/std-store.log"
   test -s "$RUNNER_TEMP/pr-std-store/sysroot.k2" || fail_with_log std-store-sysroot "$LOGDIR/std-store.log"
   echo "std-store sealed: $RUNNER_TEMP/pr-std-store/sysroot.k2"
