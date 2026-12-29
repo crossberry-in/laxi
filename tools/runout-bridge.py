@@ -237,6 +237,22 @@ def dual_starts_with(text: str) -> str:
     return out
 
 
+DU_CALL_RE = re.compile(r'std\.meta\.declared_use\(([\w.]+), "(laxi_core|laxi)\.([^"]+)"\)\?')
+
+
+def dual_declared_use_calls(text: str) -> str:
+    # Caller-site dual lookup (works whether the seed uses staged or embedded
+    # std): try the laxi.* helper name, fall back to the bridged blood.* name.
+    def repl(m):
+        v, root, rest = m.group(1), m.group(2), m.group(3)
+        alt = ALT_ROOT[root]
+        return (
+            f'try {{ std.meta.declared_use({v}, "{root}.{rest}") }} '
+            f'catch {{ std.meta.Refused {{ .. }} => std.meta.declared_use({v}, "{alt}.{rest}")? }}'
+        )
+    return DU_CALL_RE.sub(repl, text)
+
+
 DECLARED_USE_OLD = '''pub fn std.meta.declared_use(s: std.meta.Schema, path: str) -> std.meta.Def fails { std.meta.Refused } {
     let found: Option<std.meta.Def> = Option<std.meta.Def>.None
     for d in s.uses {
@@ -255,6 +271,7 @@ def dual_patches(path: Path, text: str) -> str:
     # so the generic passes cannot rewrite inside the injected code.
     text = dual_equal(text)
     text = dual_starts_with(text)
+    text = dual_declared_use_calls(text)
     if path.name == "uses.blood" and "std/meta/uses" in str(path):
         if DECLARED_USE_OLD not in text:
             print(f"ABORT declared_use patch target not found: {path}", file=sys.stderr)
