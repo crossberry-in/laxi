@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      LAXI_CACHE_DIR: ${{ runner.temp }}/pr-cache
       LAXI_TEST_TIMEOUT_MS: "240000"
     steps:
       - uses: actions/checkout@v4
@@ -87,7 +86,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     env:
-      LAXI_CACHE_DIR: ${{ runner.temp }}/pr-cache
       LAXI_TEST_TIMEOUT_MS: "240000"
     steps:
       - uses: actions/checkout@v4
