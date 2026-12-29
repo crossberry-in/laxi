@@ -194,7 +194,7 @@ cmd_build() {
       } > "$ws/bridge_shim.c"
       echo "--- bridge shim:"; cat "$ws/bridge_shim.c"
       python3 - "$ws/package.blood" <<'PYEOF'
-import sys
+import re, sys
 p = sys.argv[1]
 s = open(p).read()
 ffi = '''    ffi: Ffi {
@@ -203,12 +203,26 @@ ffi = '''    ffi: Ffi {
     }
 '''
 i = s.rstrip().rfind("}")
-open(p, "w").write(s[:i] + ffi + s[i:])
-print("patched staged package.blood with ffi shim link")
+s = s[:i] + ffi + s[i:]
+# The entry package needs the Ffi cap for its native link to be honored.
+s = re.sub(r"(caps:\s*\[[^\]]*?)(])", r"\1, .Ffi \2", s, count=1)
+s = re.sub(r"(test_caps:\s*\[[^\]]*?)(])", r"\1, .Ffi \2", s, count=1)
+open(p, "w").write(s)
+print("patched staged package.blood with ffi shim link + Ffi cap")
 PYEOF
-      (cd "$ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
+      # Fresh --db: the first build's store may have frozen the manifest graph.
+      rm -rf -- "$RUNNER_TEMP/stage1-db-shim"
+      (cd "$ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db-shim" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
         2>&1 | tee "$LOGDIR/stage1-build2.log"
-      [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage1-build-shim "$LOGDIR/stage1-build2.log"
+      if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        {
+          echo "--- shim build diagnostics ---"
+          echo "undefined symbols: $(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build2.log" | sort -u | tr '\n' ' ')"
+          echo "--- bridge_shim.c:"; cat "$ws/bridge_shim.c"
+          echo "--- staged package.blood (tail):"; tail -n 15 "$ws/package.blood"
+        } >> "$LOGDIR/stage1-build2.log"
+        fail_with_log stage1-build-shim "$LOGDIR/stage1-build2.log"
+      fi
       cp "$LOGDIR/stage1-build2.log" "$LOGDIR/stage1-build.log"
     else
       fail_with_log stage1-build "$LOGDIR/stage1-build.log"
