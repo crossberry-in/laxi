@@ -1,0 +1,9 @@
+/// `docs`: the code in the `laxi guide` cards and the ownership spec's examples. A file refused on purpose is unloaded, never built.
+Package {
+    name: "docs"
+    caps: [.Fs, .Stdio]
+    test_caps: [.Fs]
+    deps: [Dep { name: "abi" }]
+    test_deps: [Dep { name: "verify" }]
+    unloaded: ["docs/features/count-holes/*.laxi", "docs/features/examples/*/*refus*", "docs/features/examples/ownership-spec/r1_no.laxi", "docs/features/examples/ownership-spec/r2.laxi", "docs/features/examples/ownership-spec/r3.laxi", "docs/features/examples/ownership-spec/r8.laxi", "docs/features/examples/ownership-spec/r9.laxi", "docs/features/examples/ownership-spec/r10_no.laxi", "docs/features/examples/ownership-spec/r11.laxi", "docs/features/examples/ownership-spec/r12_no.laxi", "docs/features/examples/ownership-spec/r13_no.laxi"]
+}

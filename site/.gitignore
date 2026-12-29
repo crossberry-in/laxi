@@ -1,0 +1,5 @@
+dist/
+target/
+.laxi-web/
+.laxi/
+.thermite/

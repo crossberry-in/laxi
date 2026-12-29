@@ -1,0 +1,131 @@
+namespace laxi;
+
+@derive(Eq, laxi.Tokens, Copy)
+pub enum Keyword {
+    @laxi.Tokens(spell: "_") Wild
+    @laxi.Tokens(spell: "namespace") Namespace
+    @laxi.Tokens(spell: "priv") Priv
+    @laxi.Tokens(spell: "fn") Fn
+    @laxi.Tokens(spell: "struct") Struct
+    @laxi.Tokens(spell: "enum") Enum
+    @laxi.Tokens(spell: "const") Const
+    @laxi.Tokens(spell: "test") Test
+    @laxi.Tokens(spell: "requires") Requires
+    @laxi.Tokens(spell: "ensures") Ensures
+    @laxi.Tokens(spell: "view") View
+    @laxi.Tokens(spell: "mut") Mut
+    @laxi.Tokens(spell: "move") Move
+    @laxi.Tokens(spell: "let") Let
+    @laxi.Tokens(spell: "if") If
+    @laxi.Tokens(spell: "else") Else
+    @laxi.Tokens(spell: "match") Match
+    @laxi.Tokens(spell: "loop") Loop
+    @laxi.Tokens(spell: "for") For
+    @laxi.Tokens(spell: "recur") Recur
+    @laxi.Tokens(spell: "continue") Continue
+    @laxi.Tokens(spell: "while") While
+    @laxi.Tokens(spell: "return") Return
+    @laxi.Tokens(spell: "break") Break
+    @laxi.Tokens(spell: "region") Region
+    @laxi.Tokens(spell: "self") SelfValue
+    @laxi.Tokens(spell: "Self") SelfType
+    @laxi.Tokens(spell: "true") True
+    @laxi.Tokens(spell: "false") False
+}
+
+@derive(Eq, laxi.Tokens, Copy)
+pub enum ExprHead {
+    @laxi.Tokens(spell: "assert") Assert
+    @laxi.Tokens(spell: "fail") Fail
+    @laxi.Tokens(spell: "try") Try
+    @laxi.Tokens(spell: "provide") Provide
+    @laxi.Tokens(spell: "scope") Scope
+    @laxi.Tokens(spell: "fork") Fork
+    @laxi.Tokens(spell: "all") All
+    @laxi.Tokens(spell: "race") Race
+    @laxi.Tokens(spell: "quote") Quote
+    @laxi.Tokens(spell: "race_ok") RaceOk
+    @laxi.Tokens(spell: "with_timeout") WithTimeout
+}
+
+@derive(Eq, laxi.Tokens, Copy)
+pub enum TypeHead {
+    /// `dyn Shape`: a trait object. A type head only in type position, so an identifier or
+    /// field named `dyn` keeps working. Resolve refuses it until trait objects have a runtime;
+    /// the legacy `any Shape` spelling is gone, so `any` is an ordinary word everywhere.
+    @laxi.Tokens(spell: "dyn") Dyn
+    @laxi.Tokens(spell: "buf") Buf
+    @laxi.Tokens(spell: "simd") Simd
+    @laxi.Tokens(spell: "String") String
+    @laxi.Tokens(spell: "Substring") Substring
+}
+
+@derive(Eq, laxi.Tokens, Copy)
+pub enum ContextWord {
+    @laxi.Tokens(spell: "is") Is
+    @laxi.Tokens(spell: "as") As
+    @laxi.Tokens(spell: "in") In
+    @laxi.Tokens(spell: "where") Where
+    @laxi.Tokens(spell: "from") From
+    @laxi.Tokens(spell: "needs") Needs
+    @laxi.Tokens(spell: "fails") Fails
+    @laxi.Tokens(spell: "catch") Catch
+    @laxi.Tokens(spell: "extern") Extern
+    @laxi.Tokens(spell: "service") Service
+    @laxi.Tokens(spell: "layer") Layer
+    @laxi.Tokens(spell: "bundle") Bundle
+    @laxi.Tokens(spell: "default") Default
+    @laxi.Tokens(spell: "trait") Trait
+    @laxi.Tokens(spell: "impl") Impl
+    @laxi.Tokens(spell: "type") Type
+    @laxi.Tokens(spell: "linear") Linear
+    @laxi.Tokens(spell: "defer") Defer
+    @laxi.Tokens(spell: "copy") Copy
+    @laxi.Tokens(spell: "errdefer") Errdefer
+    @laxi.Tokens(spell: "shareable") Shareable
+    @laxi.Tokens(spell: "pub") Pub
+    @laxi.Tokens(spell: "prop") Prop
+}
+
+@derive(Eq, laxi.Tokens, Copy)
+pub enum Punct {
+    @laxi.Tokens(spell: "@") At
+    @laxi.Tokens(spell: "$$") Dollar
+    @laxi.Tokens(spell: "?") Question
+    @laxi.Tokens(spell: "(") LParen
+    @laxi.Tokens(spell: ")") RParen
+    @laxi.Tokens(spell: "{") LBrace
+    @laxi.Tokens(spell: "}") RBrace
+    @laxi.Tokens(spell: "[") LBracket
+    @laxi.Tokens(spell: "]") RBracket
+    @laxi.Tokens(spell: ",") Comma
+    @laxi.Tokens(spell: ";") Semi
+    @laxi.Tokens(spell: ":") Colon
+    @laxi.Tokens(spell: ".") Dot
+    @laxi.Tokens(spell: "=") Assign
+    @laxi.Tokens(spell: "<") Lt
+    @laxi.Tokens(spell: ">") Gt
+    @laxi.Tokens(spell: "+") Plus
+    @laxi.Tokens(spell: "-") Minus
+    @laxi.Tokens(spell: "*") Star
+    @laxi.Tokens(spell: "/") Slash
+    @laxi.Tokens(spell: "%") Percent
+    @laxi.Tokens(spell: "&") Amp
+    @laxi.Tokens(spell: "|") Pipe
+    @laxi.Tokens(spell: "^") Caret
+    @laxi.Tokens(spell: "!") Bang
+    @laxi.Tokens(spell: "~") Tilde
+    @laxi.Tokens(spell: "..") Range
+    @laxi.Tokens(spell: "...") Ellipsis
+    @laxi.Tokens(spell: "->") Arrow
+    @laxi.Tokens(spell: "=>") FatArrow
+    @laxi.Tokens(spell: "==") Eq
+    @laxi.Tokens(spell: "!=") Ne
+    @laxi.Tokens(spell: "<=") Le
+    @laxi.Tokens(spell: ">=") Ge
+    @laxi.Tokens(spell: "<<") Shl
+    @laxi.Tokens(spell: ">>") Shr
+    @laxi.Tokens(spell: "&&") And
+    @laxi.Tokens(spell: "||") Or
+    @laxi.Tokens(spell: "??") Coalesce
+}

@@ -1,0 +1,51 @@
+{
+  "name": "laxi",
+  "displayName": "Laxi",
+  "description": "Laxi language support: syntax highlighting via TextMate",
+  "version": "0.1.0",
+  "publisher": "crossberry-in",
+  "license": "MIT",
+  "homepage": "https://github.com/crossberry-in/laxi#readme",
+  "bugs": {
+    "url": "https://github.com/crossberry-in/laxi/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/crossberry-in/laxi.git",
+    "directory": "editors/textmate"
+  },
+  "keywords": [
+    "laxi",
+    "laxi-lang",
+    "syntax-highlighting",
+    "grammar"
+  ],
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "laxi",
+        "aliases": ["Laxi"],
+        "extensions": [".laxi"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "laxi",
+        "scopeName": "source.laxi",
+        "path": "./laxi.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "laxi"
+      }
+    ]
+  }
+}

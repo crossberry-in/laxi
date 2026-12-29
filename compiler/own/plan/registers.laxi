@@ -1,0 +1,603 @@
+/// Unused-read elision (`plan_unused_reads`), loan lookup, register ownership
+/// (`plan_registers`), and slot boundary kinds (`plan_boundary_kinds`) for `plan.laxi`.
+namespace laxi.own;
+
+@inline
+priv fn plan_ensure_op(mut env: laxi.cfg.WriteEnv, i: u64) {
+    let need = i + 1u64
+    if env.ops.len() < need { env.ops.reserve(need - env.ops.len()) }
+    while env.ops.len() < need { env.ops.push(laxi.cfg.OpEmit {}) }
+}
+
+priv fn plan_unused_reads(g: laxi.cfg.Cfg, p: laxi.cfg.Plan, mut env: laxi.cfg.WriteEnv, mut memo: compiler.AbiMemo) {
+    let used = plan_used_temps(g)
+    let consumers: Vec<laxi.cfg.OpId> = []
+    for i in 0..g.ops.rows.len() {
+        let laxi.cfg.Op.Read { dst, site, .. } = g.ops.rows[i] else { continue }
+        let dti = laxi.Ordinal.index(dst)
+        if used[dti] { continue }
+        let si = laxi.Ordinal.index(site)
+        let spi = laxi.Ordinal.index(g.uses.rows[si].place)
+        let sroot = g.places.rows[spi].root
+        if sroot is laxi.cfg.Root.Temp { temp } && laxi.cfg.cfg_defines(env, temp) { continue }
+        let release = p.release.rows[si]
+        if g.places.rows[spi].steps.len() != 0 {
+            // A call reserves an earlier argument with an unused Read, then passes the place
+            // itself. Loading even a dead snapshot of a shared lock would race its writers.
+            if !(release is laxi.Release.Read) { continue }
+            let ty = env.types[laxi.Ordinal.index(g.temps.rows[dti])]
+            if !laxi.prove.own_inline_cell(env.module, mut memo, ty) { continue }
+            if consumers.len() == 0 { consumers = g.use_consumers() }
+            if consumers[si] == g.uses.rows[si].op { continue }
+        }
+        if release is laxi.Release.Read {
+            plan_ensure_op(mut env, i)
+            env.ops[i].elide_read = true
+            continue
+        }
+        if !(release is laxi.Release.Copy) { continue }
+        let scalar = compiler.reads_by_value(env.module, env.types[laxi.Ordinal.index(g.temps.rows[dti])])
+        if !scalar { continue }
+        if sroot is laxi.cfg.Root.Temp {
+            plan_ensure_op(mut env, i)
+            env.ops[i].elide_read = true
+            continue
+        }
+        if consumers.len() == 0 { consumers = g.use_consumers() }
+        if consumers[si] != g.uses.rows[si].op {
+            plan_ensure_op(mut env, i)
+            env.ops[i].elide_read = true
+        }
+    }
+}
+
+/// A loan to read `site` under: the one flow minted for the value or the site, else one already
+/// planned on that place or op, else a fresh view loan over just this op.
+priv fn plan_seek_loan(g: laxi.cfg.Cfg, site: laxi.cfg.UseSite, mut p: laxi.cfg.Plan) -> laxi.cfg.LoanId {
+    let held: Option<laxi.cfg.LoanId> = Option.None
+    let by_op: Option<laxi.cfg.LoanId> = Option.None
+    let site_root = g.place_view(site.place).root
+    let exact: Option<laxi.cfg.LoanId> = for i in 0..p.loans.rows.len() {
+        let loan = p.loans.rows[i]
+        let here = loan.starts == laxi.cfg.Point.BeforeOp { op: site.op } || loan.starts == laxi.cfg.Point.AfterOp { op: site.op }
+        if here && loan.lenders.contains(site.place) { break Option.Some(laxi.Ordinal.of(i)) }
+        if here && by_op is .None { by_op = Option.Some(laxi.Ordinal.of(i)) }
+        if loan.holder is .Some(value) {
+            if value == site.place { break Option.Some(laxi.Ordinal.of(i)) }
+            if g.place_view(value).root == site_root && held is .None { held = Option.Some(laxi.Ordinal.of(i)) }
+        }
+    } else { Option.None }
+    if exact is .Some(value) { return value }
+    if by_op is .Some(value) { return value }
+    if held is .Some(value) { return value }
+    let at = laxi.cfg.Point.AfterOp { op: site.op }
+    let id = laxi.push_id(mut p.loans, laxi.cfg.Loan { holder: Option.None, lenders: [site.place], kind: laxi.LoanKind.View, starts: laxi.cfg.Point.BeforeOp { op: site.op }, ends: [at], parent: Option.None })
+    p.actions.push(laxi.cfg.PlannedAction.End { loan: id, at })
+    id
+}
+
+priv const PLAN_LOAN_INDEX_THRESHOLD: u64 = 8u64
+
+/// Lazy lookup index built by `plan_seek_loan_indexed` once `p.loans.rows.len()` exceeds
+/// `PLAN_LOAN_INDEX_THRESHOLD`, storing the smallest loan index per op start, `(op, lender)` pair,
+/// holder place, and holder root.
+priv struct PlanLoanIndex {
+    priv indexed: u64 = 0u64
+    priv first_by_op: Map<u32, u32> = Map.new<u32, u32>()
+    priv first_by_holder_place: Map<u32, u32> = Map.new<u32, u32>()
+    priv first_by_holder_root: Map<laxi.cfg.Root, u32> = Map.new<laxi.cfg.Root, u32>()
+    priv first_op_lender: Map<u64, u32> = Map.new<u64, u32>()
+}
+
+priv fn plan_loan_index_insert(g: laxi.cfg.Cfg, p: laxi.cfg.Plan, i: u64, mut idx: PlanLoanIndex) {
+    let loan_i = i.to_u32()
+    let start_op: Option<laxi.cfg.OpId> = match p.loans.rows[i].starts {
+        laxi.cfg.Point.BeforeOp { op } => Option.Some(op)
+        laxi.cfg.Point.AfterOp { op } => Option.Some(op)
+        laxi.cfg.Point.BlockEntry | laxi.cfg.Point.BeforeTerm => Option.None
+    }
+    if start_op is .Some(op) {
+        let oi = laxi.Ordinal.index(op)
+        let _ = idx.first_by_op.ensure(oi.to_u32(), loan_i)
+        let hi = oi << 32u64
+        for lj in 0..p.loans.rows[i].lenders.len() {
+            let _ = idx.first_op_lender.ensure(hi | laxi.Ordinal.index(p.loans.rows[i].lenders[lj]), loan_i)
+        }
+    }
+    if p.loans.rows[i].holder is .Some(value) {
+        let _ = idx.first_by_holder_place.ensure(laxi.Ordinal.index(value).to_u32(), loan_i)
+        let _ = idx.first_by_holder_root.ensure(g.place_view(value).root, loan_i)
+    }
+}
+
+priv fn plan_seek_loan_indexed(g: laxi.cfg.Cfg, site: laxi.cfg.UseSite, mut idx: PlanLoanIndex, mut p: laxi.cfg.Plan) -> laxi.cfg.LoanId {
+    let n = p.loans.rows.len()
+    if idx.indexed == 0u64 && n <= PLAN_LOAN_INDEX_THRESHOLD {
+        return plan_seek_loan(g, site, mut p)
+    }
+    if idx.indexed < n {
+        if idx.indexed == 0u64 {
+            idx.first_by_op.reserve(n)
+            idx.first_op_lender.reserve(n)
+        }
+        for i in idx.indexed..n { plan_loan_index_insert(g, p, i, mut idx) }
+        idx.indexed = n
+    }
+    let oi = laxi.Ordinal.index(site.op)
+    let pi = laxi.Ordinal.index(site.place)
+    let op_place_key = (oi << 32u64) | pi
+    let exact: Option<u32> = if idx.first_op_lender.len() > 0 { idx.first_op_lender.get_cloned(op_place_key) } else { Option.None }
+    if idx.first_by_holder_place.len() > 0 {
+        if idx.first_by_holder_place.get_cloned(pi.to_u32()) is .Some(v) {
+            let take = match exact {
+                .Some(cur) => v < cur
+                .None => true
+            }
+            if take { exact = Option.Some(v) }
+        }
+    }
+    if exact is .Some(v) { return laxi.Ordinal.of(v.to_u64()) }
+    if idx.first_by_op.len() > 0 {
+        if idx.first_by_op.get_cloned(oi.to_u32()) is .Some(v) { return laxi.Ordinal.of(v.to_u64()) }
+    }
+    if idx.first_by_holder_root.len() > 0 {
+        if idx.first_by_holder_root.get_cloned(g.place_view(site.place).root) is .Some(v) { return laxi.Ordinal.of(v.to_u64()) }
+    }
+    let at = laxi.cfg.Point.AfterOp { op: site.op }
+    let id = laxi.push_id(mut p.loans, laxi.cfg.Loan { holder: Option.None, lenders: [site.place], kind: laxi.LoanKind.View, starts: laxi.cfg.Point.BeforeOp { op: site.op }, ends: [at], parent: Option.None })
+    p.actions.push(laxi.cfg.PlannedAction.End { loan: id, at })
+    let new_i = n.to_u32()
+    let _ = idx.first_by_op.ensure(oi.to_u32(), new_i)
+    let _ = idx.first_op_lender.ensure(op_place_key, new_i)
+    idx.indexed = n + 1u64
+    id
+}
+
+priv fn plan_use_loan(g: laxi.cfg.Cfg, flow: FlowResult, dst: Option<laxi.cfg.TempId>, site: laxi.cfg.UseId, mut loan_idx: PlanLoanIndex, mut p: laxi.cfg.Plan) -> laxi.cfg.LoanId {
+    let n = p.loans.rows.len()
+    if dst is .Some(t) && laxi.Ordinal.index(t) < flow.loans.read_loan.len() {
+        if flow.loans.read_loan[laxi.Ordinal.index(t)] is .Some(value) && laxi.Ordinal.index(value) < n { return value }
+    }
+    let si = laxi.Ordinal.index(site)
+    if si < flow.loans.use_loan.len() && flow.loans.use_loan[si] is .Some(value) && laxi.Ordinal.index(value) < n { return value }
+    plan_seek_loan_indexed(g, g.use_site(site), mut loan_idx, mut p)
+}
+/// Read-only inputs threaded through `plan_registers` and its phase helpers.
+@derive(Copy)
+priv struct PlanRegCtx {
+    priv g: view laxi.cfg.Cfg
+    priv mode: view ModeResult
+    priv flow: view FlowResult
+    priv facts: view laxi.Facts
+    priv lent_views: view Vec<bool>
+    priv view_return: bool
+}
+
+/// Temps stored into stepped places or slots emptied by a `Take` or non-lendable non-`ScopeEnd` drop.
+priv fn plan_reg_stored_owned(g: laxi.cfg.Cfg, mode: ModeResult, acts: PlanActs, env: laxi.cfg.WriteEnv, p: laxi.cfg.Plan) -> Vec<bool> {
+    let ns = env.header.slots.len()
+    let emptied = Vec.filled(ns, false)
+    for i in 0..g.uses.rows.len() {
+        if p.release.rows[i] is laxi.Release.Take {
+            if plan_place_slot(g, env, g.uses.rows[i].place) is .Some(value) {
+                if value < ns { emptied[value] = true }
+            }
+        }
+    }
+    let lendable = mode_lending_locals(g, mode)
+    for di in 0..acts.drops.len() {
+        if acts.drops[di].kind is laxi.cfg.DropKind.ScopeEnd { continue }
+        let si = acts.drops[di].slot.to_u64()
+        if si < ns && !(si < lendable.len() && lendable[si]) { emptied[si] = true }
+    }
+    let stored_owned = Vec.filled(g.temps.rows.len(), false)
+    for oi in 0..g.ops.rows.len() {
+        let laxi.cfg.Op.Fill { dst, src, .. } = g.ops.rows[oi] else { continue }
+        let dpi = laxi.Ordinal.index(dst)
+        let into_emptied = match plan_root_slot_fast(env, g.places.rows[dpi].root) { .Some(value) => value < ns && emptied[value], .None => false }
+        if g.places.rows[dpi].steps.len() != 0 || into_emptied { stored_owned[laxi.Ordinal.index(src)] = true }
+    }
+    stored_owned
+}
+
+/// Classify temps defined by text literals, `Op.Read`, `StrSlice`, and `BufGet` as `Static` or `Borrowed`.
+priv fn plan_reg_temp_own(ctx: PlanRegCtx, env: laxi.cfg.WriteEnv, ret_temps: Vec<bool>, stored_owned: Vec<bool>, local_loans: Vec<u32>, mut loan_idx: PlanLoanIndex, mut p: laxi.cfg.Plan, mut memo: compiler.AbiMemo, mut layout: laxi.cfg.TempLayout) fails { laxi.Unsupported } {
+    let extracting: Vec<bool> = []
+    let used: Vec<bool> = []
+    let str_idx = PlanStrViewIndex {}
+    for i in 0..ctx.g.ops.rows.len() {
+        match ctx.g.ops.rows[i] {
+            laxi.cfg.Op.Pure { dst, scalar: laxi.cfg.Scalar.Text, .. } => layout.kinds[laxi.Ordinal.index(dst)].own = laxi.cfg.TempOwn.Static
+            laxi.cfg.Op.Read { dst, site, .. } => {
+                let di = laxi.Ordinal.index(dst)
+                let si = laxi.Ordinal.index(site)
+                let pid = ctx.g.uses.rows[si].place
+                if layout.kinds[di].storage is laxi.cfg.TempStorage.Counted {
+                    if p.release.rows[si] is laxi.Release.Read {
+                        // A slot read borrows; so does a staged read through a computed thin shared
+                        // view or read-only slice (unless projected into an owned register), and any
+                        // unused staged read through a thin shared view or slice (e.g. a non-last call
+                        // arg reservation, dead at its def so it can never outlive a lender).
+                        let source_ok = if !plan_computed_id(ctx.g, env, pid) { true }
+                            else if plan_staged_shared_view_deref(ctx.g, env, i, pid, ctx.lent_views, mut memo) || plan_staged_slice_elem(ctx.g, env, i, pid, ctx.lent_views, mut memo) {
+                                if extracting.len() == 0 { extracting = plan_extracting_temps(ctx.g, env, mut memo)? }
+                                di < extracting.len() && !extracting[di]
+                            } else if plan_staged_borrow_shape(ctx.g, env, i, pid, mut memo) is Option.Some {
+                                if used.len() == 0 { used = plan_used_temps(ctx.g) }
+                                di < used.len() && !used[di]
+                            } else { false }
+                        if source_ok {
+                            if !ctx.view_return && ret_temps[di] { plan_set_release(mut p, site, laxi.Release.Copy)? }
+                            else { layout.kinds[di].own = laxi.cfg.TempOwn.Borrowed { loan: plan_use_loan(ctx.g, ctx.flow, Option.Some(dst), site, mut loan_idx, mut p) } }
+                        }
+                    }
+                }
+            }
+            laxi.cfg.Op.Intrinsic { dst, row: laxi.intrinsics.IntrinsicId.StrSlice, args, .. } => if args.len() == 3 {
+                if args[0] is laxi.cfg.Arg.Temp { temp: src } {
+                    let di = laxi.Ordinal.index(dst)
+                    let si = laxi.Ordinal.index(src)
+                    if di < layout.kinds.len() && si < layout.kinds.len() {
+                        let lent = layout.kinds[si].own
+                        let slice_mode: Option<SliceViewMode> = match lent {
+                            laxi.cfg.TempOwn.Static =>
+                                if layout.kinds[si].storage is laxi.cfg.TempStorage.Counted || !(layout.kinds[di].storage is laxi.cfg.TempStorage.Counted) {
+                                    Option.Some(SliceViewMode.Static)
+                                } else { Option.None }
+                            laxi.cfg.TempOwn.Borrowed =>
+                                if layout.kinds[di].storage is laxi.cfg.TempStorage.Counted { Option.Some(SliceViewMode.BorrowedStr) }
+                                else { Option.Some(SliceViewMode.Static) }
+                            _ => Option.None
+                        }
+                        if slice_mode is Option.Some(mode) {
+                            plan_str_view_index_ensure(mut str_idx, ctx.g, ctx.facts)
+                            let allow_ret = mode is SliceViewMode.Static && ctx.view_return
+                            if plan_temp_only_viewed(ctx.g, p, local_loans, str_idx, ctx.mode.rpo.use_consumer, dst, allow_ret, mode, 6) {
+                                layout.kinds[di].own = lent
+                                plan_read_parked_indexed(ctx.g, ctx.flow, local_loans, str_idx, mut loan_idx, mut p, mut layout, dst, 6)?
+                            }
+                        }
+                    }
+                }
+            }
+            laxi.cfg.Op.Intrinsic { dst, row: laxi.intrinsics.IntrinsicId.BufGet, args, .. } => {
+                let di = laxi.Ordinal.index(dst)
+                let un_staged = if i >= env.ops.len() { true } else {
+                    match env.ops[i].slot {
+                        .None => !env.ops[i].buf_take
+                        .Some => false
+                    }
+                }
+                if un_staged && args.len() == 2 && !ret_temps[di] && !stored_owned[di] {
+                    if layout.kinds[di].storage is laxi.cfg.TempStorage.Counted {
+                        if args[0] is laxi.cfg.Arg.Site { site } {
+                            if args[1] is laxi.cfg.Arg.Temp {
+                                let si = laxi.Ordinal.index(site)
+                                let sp_id = ctx.g.uses.rows[si].place
+                                let rel_ok = if p.release.rows[si] is laxi.Release.Read {
+                                    if si < ctx.facts.release.rows.len() { ctx.facts.release.rows[si] is laxi.Release.Read } else { false }
+                                } else { false }
+                                if rel_ok && !plan_computed_id(ctx.g, env, sp_id) {
+                                    let sty = laxi.cfg.lower_type(env, ctx.g.place_view(sp_id).ty)?
+                                    let dty = laxi.cfg.lower_type(env, ctx.g.temps.rows[di])?
+                                    if env.module.types[sty.to_u64()] is compiler.BirTypeNode.Buf { elem } {
+                                        if elem == dty {
+                                            layout.kinds[di].own = laxi.cfg.TempOwn.Borrowed { loan: plan_use_loan(ctx.g, ctx.flow, Option.Some(dst), site, mut loan_idx, mut p) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+/// Allocate binding temps, step effects, and `TempExpansion` sequences for every `Op.Bind`.
+priv fn plan_reg_binds(ctx: PlanRegCtx, local_loans: Vec<u32>, mut loan_idx: PlanLoanIndex, mut env: laxi.cfg.WriteEnv, mut p: laxi.cfg.Plan, mut memo: compiler.AbiMemo, mut layout: laxi.cfg.TempLayout) fails { laxi.Unsupported } {
+    for i in 0..ctx.g.ops.rows.len() {
+        let oi: laxi.cfg.OpId = laxi.Ordinal.of(i)
+        let laxi.cfg.Op.Bind { local, site, .. } = ctx.g.ops.rows[i] else { continue }
+        let source = ctx.g.place_view(ctx.g.use_site(site).place)
+        let storage = laxi.cfg.lower_storage(env, source.ty, mut memo)?
+        // A local that would lend but is written in place copies instead (AGY R2 P0-6).
+        let l_idx = laxi.Ordinal.index(local)
+        let held: Option<laxi.cfg.LoanId> = if l_idx < local_loans.len() && local_loans[l_idx] != std.u32.MAX { Option.Some(laxi.Ordinal.of(local_loans[l_idx].to_u64())) } else { Option.None }
+        let pinned = match held {
+            Option.Some => if l_idx < ctx.mode.local_storage.len() { !(ctx.mode.local_storage[l_idx] is StorageMode.Borrowed) } else { false }
+            Option.None => false
+        }
+        let local_loan = if pinned { Option<laxi.cfg.LoanId>.None } else { held }
+        let computed: Option<laxi.cfg.TempId> = match source.root {
+            laxi.cfg.Root.Temp { temp } if laxi.cfg.cfg_defines(env, temp) => Option.Some(temp)
+            _ => Option<laxi.cfg.TempId>.None
+        }
+        let release = laxi.at(p.release, site)
+        let own: laxi.cfg.TempOwn = match storage {
+            laxi.cfg.TempStorage.Bits => laxi.cfg.TempOwn.Plain
+            laxi.cfg.TempStorage.Counted => match computed {
+                .Some(temp) => {
+                    // Borrowed through a borrowed temp, or straight through the staged `Deref` of a
+                    // computed thin shared view (`plan_staged_shared_view_deref`).
+                    let has_slot = if i < env.ops.len() { env.ops[i].slot is Option.Some } else { false }
+                    let from_temp = if has_slot || source.steps.len() == 0 {
+                        layout.kinds[laxi.Ordinal.index(temp)].own is laxi.cfg.TempOwn.Borrowed
+                    } else { false }
+                    let can_borrow = if from_temp { true } else if release is laxi.Release.Read {
+                        plan_staged_shared_view_deref(ctx.g, env, i, ctx.g.use_site(site).place, ctx.lent_views, mut memo)
+                            || plan_staged_slice_elem(ctx.g, env, i, ctx.g.use_site(site).place, ctx.lent_views, mut memo)
+                    } else { false }
+                    match local_loan {
+                        .Some(value) if can_borrow => laxi.cfg.TempOwn.Borrowed { loan: value }
+                        _ => laxi.cfg.TempOwn.Owned
+                    }
+                }
+                .None => if release is laxi.Release.Take { laxi.cfg.TempOwn.Owned } else {
+                    match local_loan {
+                        .Some(value) => laxi.cfg.TempOwn.Borrowed { loan: value }
+                        .None => if !pinned {
+                            if release is laxi.Release.Read {
+                                laxi.cfg.TempOwn.Borrowed { loan: plan_use_loan(ctx.g, ctx.flow, Option<laxi.cfg.TempId>.None, site, mut loan_idx, mut p) }
+                            } else { laxi.cfg.TempOwn.Owned }
+                        } else {
+                            if release is laxi.Release.Read { plan_set_release(mut p, site, laxi.Release.Copy)? }
+                            laxi.cfg.TempOwn.Owned
+                        }
+                    }
+                }
+            }
+        }
+        let reg = laxi.cfg.lower_fresh_temp(ctx.g, mut layout, source.ty, laxi.cfg.TempKind { own, storage })
+        plan_ensure_op(mut env, i)
+        env.ops[i].bind_reg = Option.Some(reg)
+        let staged_slot = env.ops[i].slot
+        let effects: Vec<laxi.cfg.StepEffect> = []
+        let steps: Vec<laxi.cfg.TempOperands> = match (computed, staged_slot) {
+            (.Some(temp), .Some(slot)) => {
+                let seq: Vec<laxi.cfg.TempOperands> = [
+                    laxi.cfg.TempOperands { reads: [temp] },
+                    laxi.cfg.TempOperands { reads: laxi.cfg.lower_step_index_reads(source.steps), def: Option.Some(reg) },
+                ]
+                effects = [laxi.cfg.StepEffect.FillSlot { slot }, laxi.cfg.StepEffect.None]
+                if laxi.cfg.lower_storage(env, ctx.g.temp_ty(temp), mut memo)? is laxi.cfg.TempStorage.Counted {
+                    if !laxi.cfg.lower_staged_lending(layout, temp) {
+                        seq.push(laxi.cfg.TempOperands {})
+                        effects.push(laxi.cfg.StepEffect.DropSlot { slot })
+                    }
+                }
+                seq
+            }
+            (.Some(temp), .None) if source.steps.len() > 1 => {
+                let seq = laxi.cfg.lower_proj_steps(mut env, ctx.g, oi, temp, source.steps, reg, mut layout, mut memo)?
+                effects = Vec.filled(seq.len(), laxi.cfg.StepEffect.None)
+                seq
+            }
+            _ => {
+                effects.push(laxi.cfg.StepEffect.OpTakes)
+                [laxi.cfg.TempOperands { reads: laxi.cfg.temp_place_reads(ctx.g, ctx.g.use_site(site).place), def: Option.Some(reg) }]
+            }
+        }
+        steps.push(laxi.cfg.TempOperands { reads: [reg] })
+        effects.push(laxi.cfg.StepEffect.FillSlot { slot: l_idx.to_u32() })
+        plan_ensure_op(mut env, i)
+        env.ops[i].step_effects = move effects
+        layout.expansions.push(laxi.cfg.TempExpansion { op: oi, steps })
+    }
+}
+
+/// Record `Op.Fill` and `Op.Bind` ops whose owned source temp dies on that single use.
+priv fn plan_reg_mark_consumes(g: laxi.cfg.Cfg, env: laxi.cfg.WriteEnv, mut p: laxi.cfg.Plan) {
+    for i in 0..g.ops.rows.len() {
+        let oi: laxi.cfg.OpId = laxi.Ordinal.of(i)
+        match g.ops.rows[i] {
+            laxi.cfg.Op.Fill { src } => {
+                if p.temps.flags[laxi.Ordinal.index(src)].kind.own is laxi.cfg.TempOwn.Owned {
+                    if p.temps.ops[i][0].single_use_dead.contains(src) {
+                        let _ = p.fill_consumes.insert(oi)
+                    }
+                }
+            }
+            laxi.cfg.Op.Bind => if i < env.ops.len() {
+                if env.ops[i].bind_reg is .Some(reg) {
+                    let last = p.temps.ops[i].len() - 1
+                    if p.temps.flags[laxi.Ordinal.index(reg)].kind.own is laxi.cfg.TempOwn.Owned {
+                        if p.temps.ops[i][last].single_use_dead.contains(reg) {
+                            let _ = p.bind_consumes.insert(oi)
+                        }
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+/// Register ownership, one rule per op and no mode guess: a counted value is `Owned` unless a
+/// rule below proves it borrowed, and literal text is `Static`. A borrowed register is only ever
+/// defined by a slot read (`Read` release under a loan; a staged read through a computed thin
+/// shared view `lent_views` admits counts as one, `plan_staged_shared_view_deref`), a slice of
+/// lent or static text read only by views, or a borrowed `BufGet` read: the verifier's
+/// `BorrowedDef` forms. Results of calls, constants, enum payloads and built structs stay owned
+/// (AGY #2), and an unused read keeps its kind when it is elided.
+priv fn plan_registers(ctx: PlanRegCtx, acts: PlanActs, mut env: laxi.cfg.WriteEnv, mut p: laxi.cfg.Plan, mut memo: compiler.AbiMemo, ret_temps: Vec<bool>, local_loans: Vec<u32>) fails { laxi.Unsupported } {
+    plan_unused_reads(ctx.g, p, mut env, mut memo)
+    let stored_owned = plan_reg_stored_owned(ctx.g, ctx.mode, acts, env, p)
+    let layout = laxi.cfg.TempLayout {}
+    layout.kinds = Vec.with_capacity(ctx.g.temps.rows.len())
+    for ti in 0..ctx.g.temps.rows.len() {
+        let storage = laxi.cfg.lower_storage(env, ctx.g.temps.rows[ti], mut memo)?
+        layout.kinds.push(laxi.cfg.TempKind { storage, own: laxi.cfg.lower_temp_own(storage) })
+    }
+    let loan_idx = PlanLoanIndex {}
+    plan_reg_temp_own(ctx, env, ret_temps, stored_owned, local_loans, mut loan_idx, mut p, mut memo, mut layout)?
+    plan_reg_binds(ctx, local_loans, mut loan_idx, mut env, mut p, mut memo, mut layout)?
+    laxi.cfg.lower_control_registers(mut env, ctx.g, mut layout, mut memo)?
+    p.temps = laxi.cfg.plan_temps(ctx.g, layout)
+    let _ = laxi.cfg.lower_switch_tags(ctx.g, p.temps, mut env)?
+    plan_reg_mark_consumes(ctx.g, env, mut p)
+}
+priv fn plan_set_release(mut p: laxi.cfg.Plan, site: laxi.cfg.UseId, release: laxi.Release) fails { laxi.Unsupported } {
+    own_put(mut p.release, site, release, laxi.Site.Whole)?
+}
+
+priv fn plan_mark_lending(mut p: laxi.cfg.Plan, slot: u32, temp: laxi.cfg.TempId) {
+    if p.temps.flags[laxi.Ordinal.index(temp)].kind.own is laxi.cfg.TempOwn.Borrowed { loan } {
+        p.boundary.slot_own[slot.to_u64()] = compiler.BirSlotOwn.LendingTemp { loan: laxi.Ordinal.index(loan).to_u32() }
+    }
+}
+
+priv fn plan_point_tail(at: laxi.cfg.Point, tails: Vec<laxi.cfg.BlockId>) -> laxi.cfg.Point {
+    match at {
+        laxi.cfg.Point.BeforeTerm { block } if laxi.Ordinal.index(block) < tails.len() =>
+            laxi.cfg.Point.BeforeTerm { block: tails[laxi.Ordinal.index(block)] }
+        _ => at
+    }
+}
+
+priv fn plan_transferred(g: laxi.cfg.Cfg, transferred: Map<laxi.cfg.Point, Vec<laxi.cfg.PlaceId>>, drop: laxi.cfg.OwnerDrop) -> bool {
+    let place = g.place_view(drop.place)
+    if transferred.get_view(drop.at) is .Some(candidates) {
+        for id in candidates.view_of() {
+            let source = g.place_view(id)
+            if source.root != place.root || source.steps.len() > place.steps.len() { continue }
+            let covers: bool = for i in 0..source.steps.len() {
+                if source.steps[i] != place.steps[i] { break false }
+            } else { true }
+            if covers { return true }
+        }
+    }
+    false
+}
+
+/// Whether `reg` is a counted value the register owns, which a lending slot may never take.
+priv fn plan_owns_reg(p: laxi.cfg.Plan, reg: laxi.cfg.TempId) -> bool {
+    let ri = laxi.Ordinal.index(reg)
+    if ri >= p.temps.flags.len() { return false }
+    let kind = p.temps.flags[ri].kind
+    kind.storage is laxi.cfg.TempStorage.Counted && !(kind.own is laxi.cfg.TempOwn.Borrowed || kind.own is laxi.cfg.TempOwn.Static)
+}
+
+/// Whether a `Release.Take` at `op` still emits a BIR take (`TakeSlot` or `OwnershipOp.Take`)
+/// after `plan_untake_use(..., true)`: an `Op.Read` that cannot be demoted to a plain read, or an
+/// `Op.Bind` whose `bind_reg` satisfies `TempKind.bind_uses_release` (shared with `write_bind_op`).
+priv fn plan_op_keeps_take(
+    g: laxi.cfg.Cfg, env: laxi.cfg.WriteEnv, p: laxi.cfg.Plan, op: laxi.cfg.OpId,
+) -> bool {
+    let oi = laxi.Ordinal.index(op)
+    if oi >= g.ops.rows.len() { return false }
+    match g.ops.rows[oi] {
+        .Read => !plan_can_untake_plain(g, p, op)
+        .Bind => {
+            if env.op_bind_reg(op) is .Some(reg) {
+                let ri = laxi.Ordinal.index(reg)
+                ri < p.temps.flags.len() && p.temps.flags[ri].kind.bind_uses_release()
+            } else { false }
+        }
+        _ => false
+    }
+}
+
+/// Whether local `li` may stay `Ordinary` (acquiring an owned copy on store) when a `Release.Take`
+/// on it cannot be demoted. Fails closed on out-of-bounds local or type indices.
+@inline
+priv fn plan_local_can_retain(g: laxi.cfg.Cfg, type_own: Vec<TypeOwn>, li: u64) -> bool {
+    if li >= g.locals.rows.len() { return false }
+    let ti = laxi.Ordinal.index(g.locals.rows[li].ty)
+    ti < type_own.len() && own_can_retain_copy(type_own[ti])
+}
+
+/// Slot kinds and lending. A lending local (`mode_lending_locals`) holding a view loan lends
+/// (`LendingTemp`, named by that loan, whose holder is the local's place) only when every register
+/// stored into it is borrowed or untracked, no `DropKind.ScopeEnd` marker survived on it
+/// (`s2_marked`), and (for types passing `own_can_retain_copy`) no `Release.Take` of it would
+/// remain a BIR take after `plan_untake_use`: `DropSlot`, `TakeSlot`, and `OwnershipOp.Take` on a
+/// `LendingTemp` slot are all `BorrowedWrite`. Keeping an eligible slot `Ordinary` lets its stores
+/// acquire an owned value before the take, while ineligible types fail closed (staying
+/// `LendingTemp` rather than acquiring) and a lending local whose S2 markers were all pruned and
+/// whose takes all demote retains `LendingTemp`. A staged temp slot lends when the temp it stages
+/// is borrowed.
+priv fn plan_boundary_kinds(
+    g: laxi.cfg.Cfg, env: laxi.cfg.WriteEnv, type_own: Vec<TypeOwn>, mode: ModeResult,
+    s2_marked: Vec<bool>, mut p: laxi.cfg.Plan,
+) fails { laxi.Unsupported } {
+    p.boundary.slot_kinds = [slot.kind for slot in env.header.slots]
+    p.boundary.slot_own = [slot.ownership for slot in env.header.slots]
+    p.boundary.needs_zero = Vec.filled(env.header.slots.len(), false)
+    let nl = g.locals.rows.len()
+    let lendable = mode_lending_locals(g, mode)
+    for si in 0..s2_marked.len() {
+        if s2_marked[si] && si < lendable.len() { lendable[si] = false }
+    }
+    for i in 0..g.ops.rows.len() {
+        match g.ops.rows[i] {
+            laxi.cfg.Op.Bind { local } => if i < env.ops.len() && env.ops[i].bind_reg is .Some(reg) && plan_owns_reg(p, reg) && laxi.Ordinal.index(local) < nl {
+                lendable[laxi.Ordinal.index(local)] = false
+            }
+            laxi.cfg.Op.Fill { dst, src } => if g.place_view(dst).root is laxi.cfg.Root.Local { local } && plan_owns_reg(p, src) && laxi.Ordinal.index(local) < nl {
+                lendable[laxi.Ordinal.index(local)] = false
+            }
+            _ => ()
+        }
+    }
+    if p.loans.rows.len() > 0 && lendable.any({ b => b }) {
+        let nu = g.uses.rows.len()
+        let nr = p.release.rows.len()
+        let rlim = if nu < nr { nu } else { nr }
+        for ui in 0..rlim {
+            if !(p.release.rows[ui] is .Take) { continue }
+            let u = g.uses.rows[ui]
+            let .Local { local } = g.place_view(u.place).root else { continue }
+            let li = laxi.Ordinal.index(local)
+            if li < lendable.len() && lendable[li]
+                && plan_local_can_retain(g, type_own, li)
+                && plan_op_keeps_take(g, env, p, u.op)
+            {
+                lendable[li] = false
+            }
+        }
+    }
+    let untake_locals: Vec<bool> = []
+    for li in 0..p.loans.rows.len() {
+        let .Some(value) = p.loans.rows[li].holder else { continue }
+        let place = g.place_view(value)
+        if place.steps.len() != 0 { continue }
+        let laxi.cfg.Root.Local { local } = place.root else { continue }
+        let si = laxi.Ordinal.index(local)
+        if si < nl && lendable[si] && p.boundary.slot_own[si] is compiler.BirSlotOwn.Ordinary {
+            p.boundary.slot_kinds[si] = compiler.BirSlotKind.Temp
+            p.boundary.slot_own[si] = compiler.BirSlotOwn.LendingTemp { loan: li.to_u32() }
+            if untake_locals.len() == 0 { untake_locals = Vec.filled(nl, false) }
+            untake_locals[si] = true
+        }
+    }
+    if untake_locals.len() > 0 {
+        let rlim = if g.uses.rows.len() < p.release.rows.len() { g.uses.rows.len() } else { p.release.rows.len() }
+        for ui in 0..rlim {
+            if !(p.release.rows[ui] is laxi.Release.Take) { continue }
+            let u = g.uses.rows[ui]
+            let laxi.cfg.Root.Local { local } = g.place_view(u.place).root else { continue }
+            let li = laxi.Ordinal.index(local)
+            if li >= untake_locals.len() || !untake_locals[li] { continue }
+            plan_untake_use(g, mut p, ui, u.op, true)?
+        }
+    }
+    for i in 0..g.ops.rows.len() {
+        if i >= env.ops.len() { break }
+        match g.ops.rows[i] {
+            laxi.cfg.Op.Intrinsic { args } => if env.ops[i].slot is .Some(slot) && args.len() > 0 {
+                if laxi.cfg.lower_staged_arg_temp(env, g, args[0]) is .Some(value) { plan_mark_lending(mut p, slot, value) }
+            }
+            laxi.cfg.Op.Read { site } | laxi.cfg.Op.Bind { site } => if env.ops[i].slot is .Some(slot) {
+                if g.place_view(g.use_site(site).place).root is laxi.cfg.Root.Temp { temp } { plan_mark_lending(mut p, slot, temp) }
+            }
+            laxi.cfg.Op.Call { args } => for si in 0..env.ops[i].staged.len() {
+                let staged = env.ops[i].staged[si]
+                if laxi.cfg.lower_staged_arg_temp(env, g, args[staged.index]) is .Some(value) { plan_mark_lending(mut p, staged.slot, value) }
+            }
+            _ => ()
+        }
+    }
+}

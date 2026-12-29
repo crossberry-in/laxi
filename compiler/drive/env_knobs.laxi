@@ -1,0 +1,173 @@
+/// Single source of truth for `LAXI_*` environment-variable classification for test-verdict
+/// caching (`test_run/verdicts.laxi`).
+///
+/// Every non-`LAXI_RT_*`, non-Apple-app-SDK `LAXI_*` knob referenced in non-test `compiler/` or
+/// `std/` code lives in [[ENV_KNOB_SPECS]], and `test_run/verdict_env_drift_tests.laxi` checks
+/// both directions: no unclassified `LAXI_*` reference exists, and every row here is still
+/// referenced outside this table and `build/product/model.laxi`.
+namespace laxi.drive
+
+/// Classification of a `LAXI_*` environment variable for test verdict caching.
+/// Unrelated external `LAXI_*` shell variables return `None` from [[verdict_laxi_env]] and do
+/// not invalidate verdicts.
+@derive(Copy, Eq)
+priv enum VerdictLaxiEnv {
+    /// Hashed into both pure-VM and native verdict contexts.
+    All
+    /// Hashed only into the native verdict context (and whole-run replay).
+    Native
+    /// Known operational, cosmetic, cache-location, unread, or separately-bound knob; never hashed.
+    Ignored
+}
+
+/// One `LAXI_*` environment variable's verdict-cache policy.
+priv struct EnvKnobSpec {
+    priv name: str
+    priv verdict: VerdictLaxiEnv
+}
+
+/// All classified `LAXI_*` knobs outside the `LAXI_RT_*` prefix (always `.All`) and active
+/// non-macOS Apple SDK overrides from `compiler.TARGET_PROFILES` (`.Native`). Kept strictly sorted
+/// in ASCII order for binary search.
+///
+/// Notable classifications:
+/// - `LAXI_STD_SNAPSHOT` is promoted from `BUILD_PRODUCT_ENV_KNOBS` to `.All` because it gates
+///   `QueryStd.overlay`. `LAXI_STD_STORE` is `.Ignored` for verdicts because `k2_run_library`
+///   packs the resolved `QueryStd` dir and digests.
+/// - `LAXI_TOOLCHAIN`, `LAXI_TOOLCHAIN_ACTIVE`, and `LAXI_TOOLCHAIN_AUTO` only select or
+///   dispatch the compiler binary before execution (`identity.image` binds it), so they are
+///   `.Ignored`.
+/// - `LAXI_MACOSX_SDK` stays listed only because `AppleSdk.MacOsx.env_override()` names it in
+///   `compiler/codegen/target_profile.laxi`; `link_apple.laxi` returns `None` for `MacOs`, so it
+///   is never read and is `.Ignored` instead of busting native verdict caches.
+priv const ENV_KNOB_SPECS: [EnvKnobSpec; 91] = [
+    EnvKnobSpec { name: "LAXI_AGENT", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_BACKTRACE", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_BUDGET_AUDIT", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_CACHE_DIR", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_CACHE_MAX_GB", verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.CALLS_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_CC", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_CODESIGN", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_CPU", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DB", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_DEV_BACKEND", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_CAPTURE", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_CAPTURE_PID", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_CC", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_FRESH", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_JIT", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_PROVISION", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_STANDALONE", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_STATS", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_DEV_STRICT", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_DEV_TEST_HOST", verdict: .All },
+    EnvKnobSpec { name: "LAXI_DIRECT_LD", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_EMIT_RELOCS", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_GIT", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_JOBS", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_JOBSERVER", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_JOBSERVER_SLOTS", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_KEEP_STAGE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_KEEP_SYMS", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_LD", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_LIBLLVM", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_LIBLLVM_TRACE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_LLVM_BIN", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_LLVM_DLL", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_LTO", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_MACOSX_SDK", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_MUSL_SYSROOT", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_NATIVE_PROBE_TIMEOUT_MS", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_NATIVE_TARGET", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_NO_LTO", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_NO_RELR", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_NO_VERDICT_CACHE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_OBJ_CACHE", verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.TOOLCHAIN_OFFLINE_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PERF_WARN", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PGO_GENERATE", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_PGO_USE", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_PKG_ALLOW_LOCAL", verdict: .All },
+    EnvKnobSpec { name: "LAXI_PKG_CACHE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PKG_OFFICIAL_REPO", verdict: .All },
+    EnvKnobSpec { name: "LAXI_PROFILE_ALLOC_SAMPLE_BYTES", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PROFILE_ALLOC_SITES", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PROFILE_HEAP_LIVE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PROFILE_STATS_FD", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_PROFILE_STATS_PPID", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_QUERY_CACHE_MB", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_QUERY_PROFILE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_QUERY_V2_COLD", verdict: .All },
+    EnvKnobSpec { name: "LAXI_QUERY_V2_STRICT", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_RELEASE_CC", verdict: .Native },
+    EnvKnobSpec { name: laxi.drive_core.TOOLCHAIN_RELEASE_REPO_ALIAS_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.UPDATE_RELEASE_URL_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_SEED_BATCH", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_SESSION", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_STD_SNAPSHOT", verdict: .All },
+    EnvKnobSpec { name: "LAXI_STD_STORE", verdict: .Ignored },
+    EnvKnobSpec { name: TEST_ALL_REACHING_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_TEST_CC", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_TEST_COHORT", verdict: .Ignored },
+    EnvKnobSpec { name: compiler.TEST_DONE_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: laxi.runner.WS_TEST_LOCKED_IDS_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: laxi.runner.WS_TEST_LOCKED_STORES_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_TEST_PROFILE", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_TEST_STREAK", verdict: .All },
+    EnvKnobSpec { name: "LAXI_TEST_TIMEOUT_MS", verdict: .All },
+    EnvKnobSpec { name: "LAXI_TEST_VM", verdict: .All },
+    EnvKnobSpec { name: "LAXI_THREADS", verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.TOOLCHAIN_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.TOOLCHAIN_ACTIVE_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.TOOLCHAIN_AUTO_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: laxi.drive_core.TOOLCHAIN_REPO_ENV, verdict: .All },
+    EnvKnobSpec { name: laxi.drive_core.ELF_USE_MOLD_ENV, verdict: .Native },
+    EnvKnobSpec { name: "LAXI_VERIFY", verdict: .All },
+    EnvKnobSpec { name: laxi.emit.VERIFY_INCREMENTAL_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_WASM_LD", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_WIN_DIRECT_LLD", verdict: .Native },
+    EnvKnobSpec { name: "LAXI_WORKER_IDLE_MS", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_WORKER_INO", verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_WS_TEST_BRANCH", verdict: .Ignored },
+    EnvKnobSpec { name: laxi.runner.WS_TEST_COMPILER_ENV, verdict: .Ignored },
+    EnvKnobSpec { name: "LAXI_WS_TEST_DB", verdict: .Ignored },
+]
+
+/// Binary-search [[ENV_KNOB_SPECS]] for `name` without cloning its stored string.
+priv fn env_knob_policy(name: str) -> Option<VerdictLaxiEnv> {
+    let lo: u64 = 0u64
+    let hi: u64 = ENV_KNOB_SPECS.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        match ENV_KNOB_SPECS[mid].name.cmp(name) {
+            .Less => { lo = mid + 1u64 }
+            .Greater => { hi = mid }
+            .Equal => return .Some(ENV_KNOB_SPECS[mid].verdict)
+        }
+    }
+    .None
+}
+
+/// Whether `name` is an active (non-macOS) Apple app-target SDK override from
+/// `compiler.TARGET_PROFILES`. `MacOs` is skipped because `laxi.drive_core.apple_sdk_env` returns
+/// `None` for it (`LAXI_MACOSX_SDK` is never read).
+priv fn verdict_is_apple_sdk_env(name: str) -> bool {
+    for p in compiler.TARGET_PROFILES {
+        if p.os is compiler.TargetOsKind.MacOs { continue }
+        if compiler.apple_sdk(p.os) is .Some(sdk) && sdk.env_override() == name {
+            return true
+        }
+    }
+    false
+}
+
+/// Classify a `LAXI_*` variable name for test verdict caching.
+/// Returns `None` for non-`LAXI_*` names and for unrelated external `LAXI_*` shell variables.
+priv fn verdict_laxi_env(name: str) -> Option<VerdictLaxiEnv> {
+    if !name.starts_with("LAXI_") { return .None }
+    if name.starts_with("LAXI_RT_") { return .Some(.All) }
+    if env_knob_policy(name) is .Some(verdict) { return .Some(verdict) }
+    if verdict_is_apple_sdk_env(name) { return .Some(.Native) }
+    .None
+}

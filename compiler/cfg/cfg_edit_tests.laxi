@@ -1,0 +1,29 @@
+namespace laxi.cfg
+
+test "cfg_import_ty imports every leaf TyNode verbatim and rejects Infer and out-of-range ids" {
+    let leaves: Vec<laxi.TyNode> = [
+        laxi.TyNode.Unit,
+        laxi.TyNode.Never,
+        laxi.TyNode.Bool,
+        laxi.TyNode.Int { signed: true, bits: 32u8 },
+        laxi.TyNode.Float { bits: 64u8 },
+        laxi.TyNode.Str,
+    ]
+    let src_nodes = leaves.clone()
+    src_nodes.push(laxi.TyNode.Infer { var: laxi.UVarId.of(0) })
+    let src = laxi.Types { nodes: src_nodes }
+    let g = Cfg { entry: laxi.Ordinal.of(0u64) }
+    let tx = CfgTyIndex {}
+    let env = laxi.Sigs { slot: [], defs: [], sigs: [], edges: [] }
+    for i in 0..leaves.len() {
+        let imported = cfg_import_ty(mut g, mut tx, env, src, laxi.Ordinal.of(i), 0u16, [], 0u32)
+        assert match imported {
+            Option.Some(id) => g.types.nodes[laxi.Ordinal.index(id)] == leaves[i]
+            Option.None => false
+        }
+    }
+    assert g.types.nodes.len() == leaves.len()
+    assert cfg_import_ty(mut g, mut tx, env, src, laxi.Ordinal.of(leaves.len()), 0u16, [], 0u32) is Option.None
+    assert cfg_import_ty(mut g, mut tx, env, src, laxi.Ordinal.of(99u64), 0u16, [], 0u32) is Option.None
+    assert g.types.nodes.len() == leaves.len()
+}

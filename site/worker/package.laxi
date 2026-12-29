@@ -1,0 +1,10 @@
+/// Pure-Laxi Cloudflare Worker port of github.com/crossberry-in/laxi's edge handler (zero user JS).
+Package {
+    name: "laxi_lang_worker"
+    src: "."
+    entry: "bl_worker.root"
+    deps: [Dep { name: "web", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_http_*"] }
+}

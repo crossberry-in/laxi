@@ -1,0 +1,7 @@
+Package {
+    name: "diff"
+    src: "."
+    caps: []
+    test_deps: [Dep { name: "verify" }]
+    ffi: Ffi { symbols: ["laxi_diff_*", "laxi_differ_*", "laxi_edit_*"] }
+}
