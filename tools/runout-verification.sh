@@ -208,12 +208,9 @@ cmd_build() {
 import sys
 p = sys.argv[1]
 s = open(p).read()
-# ld_flags passes the prebuilt shim object straight to the link driver,
-# bypassing c_sources native-unit merging (which did not reach the link).
-# Paths in ld_flags must stay inside the package: relative name only.
 ffi = '''    ffi: Ffi {
         symbols: ["__laxi_*", "__blood_*", "laxi_*", "blood_*"]
-        common: Link { ld_flags: ["bridge_shim.o"] }
+        common: Link { c_sources: ["bridge_shim.c"] }
     }
 '''
 i = s.rstrip().rfind("}")
