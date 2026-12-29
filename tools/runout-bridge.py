@@ -169,25 +169,121 @@ def bridge_manifest(text: str) -> str:
     return text
 
 
+# --- dual-compat path-literal patches (staged copies only) -------------------
+# A few production sites compare definition paths against `"laxi...."` literals.
+# The seed build binds staged defs under blood.*; stage-1 (built from the staged
+# copies) must still recognize laxi.* in the real checkout. Dual forms accept
+# both prefixes and are semantically identical in each world.
+
+EQ_RE = re.compile(r'(?P<lhs>[\w.\[\]]+) == "(?P<root>laxi_core|laxi)(?P<rest>\.[^"]*)?"')
+ALT_ROOT = {"laxi": "blood", "laxi_core": "blood_core"}
+
+
+def dual_equal(text: str) -> str:
+    def repl(m):
+        lhs, root, rest = m.group("lhs"), m.group("root"), m.group("rest") or ""
+        alt = ALT_ROOT[root]
+        return f'({lhs} == "{root}{rest}" || {lhs} == "{alt}{rest}")'
+    return EQ_RE.sub(repl, text)
+
+
+def dual_starts_with(text: str) -> str:
+    needle = '.starts_with("'
+    out = text
+    pos = len(out)
+    while True:
+        idx = out.rfind(needle, 0, pos)
+        if idx == -1:
+            break
+        # literal after needle: root [. rest] "
+        m = re.match(r'(laxi_core|laxi)(\.[^"]*|)"\)', out[idx + len(needle):])
+        if not m:
+            pos = idx
+            continue
+        root, rest = m.group(1), m.group(2)
+        alt = ALT_ROOT[root]
+        # scan receiver backwards from idx: [\w.]* with balanced ()/[] groups
+        j = idx
+        while j > 0:
+            ch = out[j - 1]
+            if ch.isalnum() or ch in "_.":
+                j -= 1; continue
+            if ch == ")":
+                depth = 0; k = j - 1
+                while k >= 0:
+                    if out[k] == ")": depth += 1
+                    elif out[k] == "(":
+                        depth -= 1
+                        if depth == 0: break
+                    k -= 1
+                j = k; continue
+            if ch == "]":
+                depth = 0; k = j - 1
+                while k >= 0:
+                    if out[k] == "]": depth += 1
+                    elif out[k] == "[":
+                        depth -= 1
+                        if depth == 0: break
+                    k -= 1
+                j = k; continue
+            break
+        recv = out[j:idx]
+        if not recv:
+            pos = idx
+            continue
+        dual = f'({recv}.starts_with("{root}{rest}") || {recv}.starts_with("{alt}{rest}"))'
+        out = out[:j] + dual + out[idx + len(needle) + m.end():]
+        pos = j
+    return out
+
+
+DECLARED_USE_OLD = '''pub fn std.meta.declared_use(s: std.meta.Schema, path: str) -> std.meta.Def fails { std.meta.Refused } {
+    let found: Option<std.meta.Def> = Option<std.meta.Def>.None
+    for d in s.uses {
+        if std.meta.def_info(s, d).path == path {'''
+DECLARED_USE_NEW = '''pub fn std.meta.declared_use(s: std.meta.Schema, path: str) -> std.meta.Def fails { std.meta.Refused } {
+    let alt = if path.starts_with("laxi.") { "blood.".concat(path[5..path.len()]) } else if path.starts_with("blood.") { "laxi.".concat(path[6..path.len()]) } else { path.clone() }
+    let found: Option<std.meta.Def> = Option<std.meta.Def>.None
+    for d in s.uses {
+        if std.meta.def_info(s, d).path == path || std.meta.def_info(s, d).path == alt {'''
+
+
+def dual_patches(path: Path, text: str) -> str:
+    if path.name == "package.blood":
+        return text
+    # Generic duals first (no-ops on uses.blood), declared_use injection last
+    # so the generic passes cannot rewrite inside the injected code.
+    text = dual_equal(text)
+    text = dual_starts_with(text)
+    if path.name == "uses.blood" and "std/meta/uses" in str(path):
+        if DECLARED_USE_OLD not in text:
+            print(f"ABORT declared_use patch target not found: {path}", file=sys.stderr)
+            sys.exit(1)
+        text = text.replace(DECLARED_USE_OLD, DECLARED_USE_NEW)
+    return text
+
+
 def main():
     root = Path(sys.argv[1])
     root_sets = collect_root_sets(root)
     changed = 0
     for f in sorted(root.rglob("*.blood")):
         src = f.read_text(encoding="utf-8")
-        if "laxi" not in src:
-            continue
-        out, lits_after = transform(src, rewrite=True, root_sets=root_sets)
+        out = src
+        if "laxi" in src:
+            out, lits_after = transform(src, rewrite=True, root_sets=root_sets)
+            if out != src:
+                _, lits_before = transform(src, rewrite=False, root_sets=root_sets)
+                if lits_before != lits_after:
+                    print(f"ABORT literal mismatch: {f}", file=sys.stderr)
+                    sys.exit(1)
         if f.name == "package.blood":
             out = bridge_manifest(out)
-        if out == src:
-            continue
-        _, lits_before = transform(src, rewrite=False, root_sets=root_sets)
-        if lits_before != lits_after:
-            print(f"ABORT literal mismatch: {f}", file=sys.stderr)
-            sys.exit(1)
-        f.write_text(out, encoding="utf-8")
-        changed += 1
+        else:
+            out = dual_patches(f, out)
+        if out != src:
+            f.write_text(out, encoding="utf-8")
+            changed += 1
     print(f"bridge: rewrote {changed} file(s) under {root}")
 
 
