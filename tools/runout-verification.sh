@@ -140,6 +140,16 @@ cmd_build() {
   echo "--- staging bootstrap workspace"
   sh tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/bootstrap-ws" 2>&1 | tee "$LOGDIR/stage-bootstrap-ws.log"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage-bootstrap-ws "$LOGDIR/stage-bootstrap-ws.log"
+  # Bridge for the pre-rename seed: blood 0.0.26 only recognizes package.blood
+  # manifests and *.blood sources, while the staged tree is package.laxi/*.laxi.
+  # Alias every staged .laxi to its .blood name (hardlinks; verification-only
+  # scaffolding in the staged copy — the checkout itself is untouched).
+  echo "--- bridging staged ws for pre-rename seed (.blood aliases)"
+  (cd "$RUNNER_TEMP/bootstrap-ws" && find . -name '*.laxi' -type f -print0 | while IFS= read -r -d '' f; do
+     cp -al "$f" "${f%.laxi}.blood" 2>/dev/null || cp -p "$f" "${f%.laxi}.blood"
+   done) 2>&1 | tee "$LOGDIR/bridge-alias.log"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log bridge-alias "$LOGDIR/bridge-alias.log"
+  ls "$RUNNER_TEMP/bootstrap-ws/package.blood" "$RUNNER_TEMP/bootstrap-ws/workspace.blood" 2>&1 | tee -a "$LOGDIR/bridge-alias.log"
   echo "--- seed builds stage-1 (laxi.drive.main)"
   rm -rf -- "$RUNNER_TEMP/stage1-db" "$RUNNER_TEMP/laxi-pr"
   (cd "$RUNNER_TEMP/bootstrap-ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" laxi.drive.main -o "$RUNNER_TEMP/laxi-pr") \
