@@ -22,6 +22,22 @@ export LAXI_CACHE_DIR="$CACHE_DIR"
 export LAXI_TEST_TIMEOUT_MS="${LAXI_TEST_TIMEOUT_MS:-240000}"
 mkdir -p "$LOGDIR" "$STATUSDIR"
 
+wf_escape() { # escape a string for a workflow command value
+  local s=$1
+  s=${s//%/%%}
+  s=${s//$'\n'/%0A}
+  s=${s//$'\r'/%0D}
+  printf '%s' "$s"
+}
+
+fail_with_log() { # phase logfile — emit the log tail as an error annotation, then exit 1
+  local phase=$1 log=$2
+  local tail_text
+  tail_text=$(tail -n 30 "$log" 2>/dev/null | cut -c1-300)
+  echo "::error::FAILED phase=$phase :: $(wf_escape "$tail_text")"
+  exit 1
+}
+
 record_status() { # name exit passed failed gate
   printf 'name=%s exit=%s passed=%s failed=%s gate=%s\n' "$1" "$2" "$3" "$4" "$5" > "$STATUSDIR/$1.status"
   echo "STATUS $1: exit=$2 passed=$3 failed=$4 gate=$5"
@@ -51,6 +67,16 @@ run_suite() { # name gate cmd...
   passed=$(count_field passed "$log")
   failed=$(count_field failed "$log")
   record_status "$name" "$rc" "$passed" "$failed" "$gate"
+  # Surface failures as annotations: readable via the API even when raw job
+  # logs/artifacts cannot be downloaded from the verification sandbox.
+  if [ "$rc" -ne 0 ] || [ "${failed:-0}" != "0" ]; then
+    local hits
+    hits=$(grep -E '^[[:space:]]*(FAIL|✗|x |Assertion|assert|error\[|Error|panic|failed=[1-9])' "$log" 2>/dev/null | head -n 12 | cut -c1-240) || hits=""
+    if [ -z "$hits" ]; then
+      hits=$(tail -n 15 "$log" | cut -c1-240)
+    fi
+    echo "::error::suite $name exit=$rc passed=$passed failed=$failed :: $(wf_escape "$hits")"
+  fi
 }
 
 find_tests() { # dir... -> explicit .laxi test files (CI patterns), sorted
@@ -113,12 +139,13 @@ cmd_build() {
   esac
   echo "--- staging bootstrap workspace"
   sh tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/bootstrap-ws" 2>&1 | tee "$LOGDIR/stage-bootstrap-ws.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage-bootstrap-ws "$LOGDIR/stage-bootstrap-ws.log"
   echo "--- seed builds stage-1 (laxi.drive.main)"
   rm -rf -- "$RUNNER_TEMP/stage1-db" "$RUNNER_TEMP/laxi-pr"
   (cd "$RUNNER_TEMP/bootstrap-ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" laxi.drive.main -o "$RUNNER_TEMP/laxi-pr") \
     2>&1 | tee "$LOGDIR/stage1-build.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage1-build "$LOGDIR/stage1-build.log"
+  echo "--- stage1-build.log tail:"; tail -n 20 "$LOGDIR/stage1-build.log"
   mkdir -p "$RUNNER_TEMP/stage1"
   mv "$RUNNER_TEMP/laxi-pr" "$RUNNER_TEMP/stage1/laxi"
   chmod +x "$RUNNER_TEMP/stage1/laxi"
@@ -129,8 +156,8 @@ cmd_build() {
   echo "--- stage-1 seals std-store"
   rm -rf -- "$RUNNER_TEMP/pr-std-store"
   "$RUNNER_TEMP/stage1/laxi" build --std-store "$RUNNER_TEMP/pr-std-store" 2>&1 | tee "$LOGDIR/std-store.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
-  test -s "$RUNNER_TEMP/pr-std-store/sysroot.k2" || { echo "::error::std-store sysroot.k2 missing"; exit 1; }
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log std-store-seal "$LOGDIR/std-store.log"
+  test -s "$RUNNER_TEMP/pr-std-store/sysroot.k2" || fail_with_log std-store-sysroot "$LOGDIR/std-store.log"
   echo "std-store sealed: $RUNNER_TEMP/pr-std-store/sysroot.k2"
 }
 
@@ -142,6 +169,9 @@ cmd_load() {
   laxi load . 2>&1 | tee "$LOGDIR/load.log"
   rc=${PIPESTATUS[0]}
   record_status load "$rc" - - 1
+  if [ "$rc" -ne 0 ]; then
+    fail_with_log load "$LOGDIR/load.log"
+  fi
   exit "$rc"
 }
 
@@ -494,6 +524,9 @@ cmd_summary() {
     fi
   } | tee "$LOGDIR/summary.md"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$LOGDIR/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+  # Same table as an annotation so it is readable via the API when raw logs
+  # and artifacts cannot be downloaded from the verification sandbox.
+  echo "::notice::$(wf_escape "$(cat "$LOGDIR/summary.md")")"
   exit "$overall"
 }
 
