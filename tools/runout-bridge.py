@@ -247,7 +247,7 @@ def dual_declared_use_calls(text: str) -> str:
         v, root, rest = m.group(1), m.group(2), m.group(3)
         alt = ALT_ROOT[root]
         return (
-            f'try {{ std.meta.declared_use({v}, "{root}.{rest}") }} '
+            f'try {{ std.meta.declared_use({v}, "{root}.{rest}")? }} '
             f'catch {{ std.meta.Refused {{ .. }} => std.meta.declared_use({v}, "{alt}.{rest}")? }}'
         )
     return DU_CALL_RE.sub(repl, text)
