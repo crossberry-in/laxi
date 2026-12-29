@@ -24,7 +24,8 @@ IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CHARLIT = re.compile(r"'(?:\\.|[^'\\])'")
 NS_RE = re.compile(r"(?m)^[ \t]*namespace[ \t]+(laxi_core|laxi)(?:\.([A-Za-z0-9_]+))?")
 DEF_RE = re.compile(
-    r"(?m)^(?:pub[ \t]+|priv[ \t]+)?(?:fn|enum|struct|const|type|service|trait)[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?m)^[^\n]*?\b(?:(?:pub|priv)(?:\([^)]*\))?[ \t]+)?"
+    r"(?:fn|enum|struct|const|type|service|trait)[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
 )
 ANY_NS_RE = re.compile(r"(?m)^[ \t]*namespace[ \t]+")
 
