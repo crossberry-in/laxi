@@ -204,11 +204,8 @@ ffi = '''    ffi: Ffi {
 '''
 i = s.rstrip().rfind("}")
 s = s[:i] + ffi + s[i:]
-# The entry package needs the Ffi cap for its native link to be honored.
-s = re.sub(r"(caps:\s*\[[^\]]*?)(])", r"\1, .Ffi \2", s, count=1)
-s = re.sub(r"(test_caps:\s*\[[^\]]*?)(])", r"\1, .Ffi \2", s, count=1)
 open(p, "w").write(s)
-print("patched staged package.blood with ffi shim link + Ffi cap")
+print("patched staged package.blood with ffi shim link")
 PYEOF
       # Fresh --db: the first build's store may have frozen the manifest graph.
       rm -rf -- "$RUNNER_TEMP/stage1-db-shim"
