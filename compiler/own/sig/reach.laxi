@@ -430,7 +430,7 @@ priv fn sg_is_worker_fs_op(name: str) -> bool {
     match name { "read" | "read_into" | "read_text" | "list" | "stat" | "exists" => true, _ => false }
 }
 priv fn sg_is_worker_stdio_op(name: str) -> bool {
-    name == "write_out" || name == "eprintln"
+    name == "write_out" || name == "eprintln" || name == "runout"
 }
 
 /// Whether a service op is one every worker may call at once (`worker_sync`, never

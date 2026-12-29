@@ -187,6 +187,20 @@ pub shareable service std.sys.Stdio default std.sys.SystemStdio {
     /// and carries the same Linux signal-mask and macOS `dup2` / shared open file description
     /// (`2>&1`) assumptions documented there. Custom `Stdio` layers define their own behavior.
     fn eprintln(s: str);
+    /// Writes `s` and a newline to standard output in one write; a failed write is dropped.
+    /// This is the stdout twin of [[std.sys.Stdio.eprintln]] and the recommended way to print
+    /// one line: call the free [[std.runout]] to show any `std.Show` value this way.
+    ///
+    /// The default body goes through [[std.sys.Stdio.write_out]], so a layer that only overrides
+    /// `write_out` (a capture in a test, a null layer) already answers `runout` correctly.
+    /// On [[std.sys.SystemStdio]], this suppresses `SIGPIPE` through the same guarded stdout
+    /// path as [[std.sys.Stdio.write_out_no_sigpipe]], dropping any guard `fcntl` or write
+    /// error, with the same signal-mask and `dup2` assumptions documented there.
+    fn runout(s: str) {
+        let line = s.clone()
+        line.push("\n")
+        let _ = try std.sys.Stdio.write_out(line)
+    }
     /// Whether descriptor `fd` (`0` stdin, `1` stdout, `2` stderr) refers to a terminal (`isatty(3)`).
     fn is_tty(fd: i32) -> bool;
     /// Reads once from standard input onto the end of `into`, appending at most `max_bytes` bytes
@@ -406,6 +420,11 @@ pub layer std.sys.SystemStdio: std.sys.Stdio {
         line.push("\n")
         let _ = try write_stdio_no_sigpipe(.Stderr, line)
     }
+    fn runout(s: str) {
+        let line = s.clone()
+        line.push("\n")
+        let _ = try write_stdio_no_sigpipe(.Stdout, line)
+    }
     fn is_tty(fd: i32) -> bool {
         if fd < 0 {
             false
@@ -560,6 +579,24 @@ pub fn std.sys.Stdio.write_out_or_broken_pipe(bytes: [u8]) -> bool needs { std.s
             if kind is .BrokenPipe { false } else { fail std.sys.IoError { kind, path } }
         },
     }
+}
+
+/// Writes `x` to standard output followed by a newline, in a single write. This is the
+/// standard output function: `std.runout("Hello, World!")` prints `Hello, World!`, and any
+/// `std.Show` value works the same way — integers in decimal, `f32`/`f64` as the shortest text
+/// that reads back, `bool` as `true`/`false`, `str` as itself (UTF-8 passes through unchanged),
+/// and user types through their own `Show` impl (or `@derive(Show)`). A value with no `Show`
+/// impl is refused at compile time with a hint to add the impl or the bound.
+///
+/// `runout` never fails: a failed write (a closed pipe, a full disk) is dropped, exactly like
+/// [[std.sys.Stdio.eprintln]] on standard error, so callers need no `fails` clause for printing.
+/// For several values on one line, interpolate them into one string — `std.runout("$a and $b")`
+/// — or pass a tuple, whose `Show` writes its items in parentheses. For raw bytes with no
+/// newline, or to handle write errors yourself, use [[std.sys.Stdio.write_out]] instead.
+///
+/// `x` is borrowed, not consumed: the parameter is a read borrow, like [[std.text.show]]'s.
+pub fn std.runout<T: std.Show + ?Discard>(x: T) needs { std.sys.Stdio } {
+    std.sys.Stdio.runout(std.text.show(x))
 }
 
 /// Metadata for standard input (descriptor `0`) via `std.sys.Fs.stat_fd`, without taking

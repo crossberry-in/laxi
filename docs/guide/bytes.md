@@ -23,7 +23,7 @@ One owner. 64-bit `buf<T>`: 24B `{ptr,len,cap}`; `str` 24B, up to 23B inline. Re
 - `cmp(a, b) -> std.Ordering`, `common_prefix_len(a, b) -> u64`; `str` auto-borrows.
 
 ## Raw I/O
-`std.os.filter(report)` needs `std.os.Libc`, fails `std.os.Errno`, and passes `fn report(d: [u8], mut out: Bytes)`. `Fs.read_into(path, mut data)?` appends a file (`data.clear()` to replace); `Stdio.write_out(out)?` / `write_err_bytes(out)?` write raw, no newline; those fail `std.sys.IoError`. `Stdio.read_all_bytes(cap: u64) -> Bytes` caps at `cap`, probing one byte over (`IoKind.Invalid` on excess).
+`std.os.filter(report)` needs `std.os.Libc`, fails `std.os.Errno`, and passes `fn report(d: [u8], mut out: Bytes)`. `Fs.read_into(path, mut data)?` appends a file (`data.clear()` to replace); `Stdio.write_out(out)?` / `write_err_bytes(out)?` write raw, no newline; those fail `std.sys.IoError`. `std.runout(x)` shows any `Show` value plus a newline to stdout, dropping write errors. `Stdio.read_all_bytes(cap: u64) -> Bytes` caps at `cap`, probing one byte over (`IoKind.Invalid` on excess).
 
 ## Reader, bind.Pack
 `std.bytes.Reader.new(src)` borrows `[u8]` (zero alloc, `Copy`): `u8()`, `u{16,32,64}_{le,be}()`, `take(n) -> Option<[u8]>`, `skip(n) -> Option<()>`, `pos()`, `remaining()`. `take`/`skip` guard overflow, allow `0` at EOF, leave cursor on `.None`; copy bookmarks.

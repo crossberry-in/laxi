@@ -436,10 +436,11 @@ test "sg_worker_io: rejects custom stateless user layers, priv spoofs, cross-wir
     assert !sct_io_call(fs, ops, 0, [sct_wired(3, [])])?.worker_sync
     assert !sct_io_call(fs, ops, 0, [sct_wired(4, [])])?.worker_sync
     assert !sct_io_call(fs, ops, 0, [sct_wired(5, [])])?.worker_sync
-    // SystemStdio write_out / eprintln stay accepted; custom user Stdio layer is rejected.
-    let io_ops: Vec<str> = ["write_out", "eprintln"]
+    // SystemStdio write_out / eprintln / runout stay accepted; custom user Stdio layer is rejected.
+    let io_ops: Vec<str> = ["write_out", "eprintln", "runout"]
     assert sct_io_call(STD_SYS_STDIO_ORIGIN, io_ops, 0, [sct_wired(1, [])])?.worker_sync
     assert sct_io_call(STD_SYS_STDIO_ORIGIN, io_ops, 1, [sct_wired(1, [])])?.worker_sync
+    assert sct_io_call(STD_SYS_STDIO_ORIGIN, io_ops, 2, [sct_wired(1, [])])?.worker_sync
     assert !sct_io_call(STD_SYS_STDIO_ORIGIN, io_ops, 0, [sct_wired(3, [])])?.worker_sync
 }
 

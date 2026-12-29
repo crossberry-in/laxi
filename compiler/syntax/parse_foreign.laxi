@@ -383,7 +383,7 @@ priv fn foreign_item(word: str) -> str {
 /// A macro call `word!`.
 priv fn foreign_macro(word: str) -> str {
     match word {
-        "println" | "print" | "printf" => "Laxi has no macros: print with `std.sys.Stdio.write_out(\"hi $${n}\\n\")?`, or `std.sys.Stdio.eprintln(s)` for stderr"
+        "println" | "print" | "printf" => "Laxi has no macros: print with `std.runout(x)` (adds a newline), `std.sys.Stdio.write_out(\"hi $${n}\\n\")?` for raw output, or `std.sys.Stdio.eprintln(s)` for stderr"
         "eprintln" | "eprint" => "Laxi has no macros: write `std.sys.Stdio.eprintln(\"hi $${n}\")`"
         "vec" => "Laxi has no macros: a list is written `[1, 2, 3]`"
         "format" => "Laxi has no macros: every string interpolates, `\"n is $${n}\"`"
@@ -1171,9 +1171,9 @@ pub fn foreign_name(name: str) -> str {
         "True" => return "`True` is `true`"
         "False" => return "`False` is `false`"
         "print" | "println" | "printf" | "puts" | "echo" | "console.log" | "fmt.Println" | "fmt.Printf" | "std.print" | "std.println" | "std.io.print" | "std.io.println" | "std.io.print_line" | "std.io.eprintln" | "std.os.println" | "std.sys.print" | "std.sys.println" =>
-            return "print with `std.sys.Stdio.write_out(\"hi\\n\")?`, or `std.sys.Stdio.eprintln(\"hi\")` for stderr"
-        "console" => return "if you meant `console.log`, print with `std.sys.Stdio.write_out(\"hi\\n\")?`, or `std.sys.Stdio.eprintln(\"hi\")` for stderr"
-        "fmt" => return "if you meant `fmt.Println`, print with `std.sys.Stdio.write_out(\"hi\\n\")?`, or `std.sys.Stdio.eprintln(\"hi\")` for stderr"
+            return "print with `std.runout(x)` (one value plus a newline), `std.sys.Stdio.write_out(\"hi\\n\")?` for raw output, or `std.sys.Stdio.eprintln(\"hi\")` for stderr"
+        "console" => return "if you meant `console.log`, print with `std.runout(x)`, `std.sys.Stdio.write_out(\"hi\\n\")?` for raw output, or `std.sys.Stdio.eprintln(\"hi\")` for stderr"
+        "fmt" => return "if you meant `fmt.Println`, print with `std.runout(x)`, `std.sys.Stdio.write_out(\"hi\\n\")?` for raw output, or `std.sys.Stdio.eprintln(\"hi\")` for stderr"
         "HashMap" | "std.collections.HashMap" | "Dictionary" | "dict" | "map" => return "`$name` is `Map<K, V>`: `let m: Map<str, u64> = Map.new()`"
         "BTreeMap" => return "`BTreeMap` is `std.BTreeMap<K, V>` (or `Map<K, V>` for an insertion-ordered hash map)"
         "HashSet" | "std.collections.HashSet" | "set" => return "`$name` is `Set<T>`: `let s: Set<str> = Set.new()`"

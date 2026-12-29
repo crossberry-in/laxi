@@ -324,7 +324,7 @@ priv fn is_report_target(name: view str, op: view str) -> bool {
             || name == "std.os.write_stderr"
     }
     if name == "std.sys.Stdio" {
-        op == "eprintln" || op == "write_err_bytes" || op == "write_err_bytes_no_sigpipe"
+        op == "eprintln" || op == "runout" || op == "write_err_bytes" || op == "write_err_bytes_no_sigpipe"
     } else {
         name == "std.Log" && op == "emit"
     }

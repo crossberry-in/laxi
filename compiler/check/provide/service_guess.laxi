@@ -10,8 +10,8 @@ namespace laxi.check;
 pub fn service_guess(cap: u32, member: str) -> Option<(str, str)> {
     let (name, note): (str, str) = if cap == laxi.Cap.Stdio.bit() {
         match member {
-            "print" | "write" => ("write_out", "")
-            "println" | "write_line" | "print_line" => ("write_out", "which adds no line break")
+            "print" | "write" => ("runout", "which adds a newline")
+            "println" | "write_line" | "print_line" => ("runout", "")
             "write_err" | "write_error" | "print_err" | "eprint" => ("write_err_bytes", "which takes a `str` too")
             "read_line" | "read_lines" => ("let r = std.io.StdinLineReader.new(.{})", "then `r.next_line()?`, which is `None` after the last line")
             "read_all" | "read_to_end" => ("read_all_bytes", "")

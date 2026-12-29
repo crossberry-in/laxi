@@ -3,8 +3,8 @@
 # Reserved dynamic topics (served directly by `laxi guide` / `laxi guide std` / `laxi guide list`): overview, std, list.
 language	4850	Laxi Language	Syntax, types, structs/enums, pattern matching, traits, generics, loops, closures, visibility
 ownership	4150	Ownership and Memory	Borrows, mut/move at call sites, linear types, 24-byte buffers, views, clone ladder
-effects	4600	Effects, Errors and Diagnostics	needs/fails/provide, try/catch, ?/??, defer/errdefer, diagnostic codes
-bytes	4000	Bytes, Slices and Text	Bytes, [u8], str vs Vec<u8>, what copies vs borrows, UTF-8, Reader, bind.Pack
+effects	4800	Effects, Errors and Diagnostics	needs/fails/provide, try/catch, ?/??, defer/errdefer, diagnostic codes
+bytes	4150	Bytes, Slices and Text	Bytes, [u8], str vs Vec<u8>, what copies vs borrows, UTF-8, Reader, bind.Pack
 packages	15150	Packages and First-Party Libraries	package.laxi, workspace.laxi, laxi pkg, laxi toolchain, and a list of Laxi's own packages
 concurrency	4650	Concurrency and Parallelism	Tasks, PoolTasks, scoped parallelism, channels, Mutex, atomics, cancellation
 testing	4250	Testing and Verification	test blocks, assert, dbg(), TempDir, MemFs, laxi test flags, --seeds, pkg/verify

@@ -57,6 +57,7 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
   arms.
 - `catch` guards must be pure read-only: no assignment, mutation, move, `defer`, `fail`, or `needs` calls (`invalid_pattern_guard`).
 - `main` returns `()` or its `u8` exit status. Uncaught failures print `laxi failure:` and exit 1; catch them to say more.
+- Print one value plus a newline to stdout with `std.runout(x)` (any `std.Show` value; needs `std.sys.Stdio`, write errors dropped). Raw bytes or handled errors: `std.sys.Stdio.write_out(..)?`.
 - A trailing `e => ..` catches remaining errors: one type prints with `"$e"` (`Show`); for several,
   `e` can only be re-raised (`fail e`), so match each: `std.sys.IoError { path, kind } => ..`.
 

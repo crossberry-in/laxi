@@ -136,7 +136,7 @@ pub fn guide_std_text() -> str {
         "  read_text(str)->str fails { std.sys.IoError, Malformed } read(str)->Vec<u8> write(str,Vec<u8>) std.sys.write_text(str,str)",
         "  list(str)->Vec<std.sys.DirEntry> exists(str)->bool make_dir_all(str) open(str,std.sys.OpenHow)->std.os.Fd close(move fd:std.os.Fd)",
         "std.sys.Stdio/Env/Process (in Host) | std.os (Libc NOT in Host):",
-        "  Stdio: eprintln(str) | fails { std.sys.IoError }: read_in(mut std.bytes.Bytes)->u64 (0=EOF) write_out([u8])",
+        "  Stdio: eprintln(str) runout(str) | fails { std.sys.IoError }: read_in(mut std.bytes.Bytes)->u64 (0=EOF) write_out([u8]) | std.runout<T: std.Show>(T) needs { std.sys.Stdio }",
         "  Env: var(str)->Option<str> arg(u64)->Option<str>",
         "  Process: run(std.sys.command(str))->std.sys.Output fails { std.sys.IoError, std.sys.Nonzero } | std.sys.spawn_io doesn't wait",
         "  std.os: args()->Vec<str> needs { std.sys.Env } | print/eprint(str) needs { std.os.Libc } fails { std.os.Errno } | env(str)->str needs { std.sys.Env } fails { NotFound }",

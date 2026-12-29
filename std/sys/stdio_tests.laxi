@@ -739,3 +739,64 @@ test "SystemStdio skips enter_blocking on is_tty and zero-length calls" {
         if std.rt.pool_width() >= 2 { assert rc == 0 } else { assert rc == 0 || rc == 100 }
     }
 }
+
+/// A point whose hand-written `Show` is the custom-type case for `runout`.
+priv struct RunoutPoint {
+    x: i64
+    y: i64
+}
+
+impl std.Show for RunoutPoint {
+    fn show(p: Self, mut s: str) {
+        s.push("(${p.x}, ${p.y})")
+    }
+}
+
+test "std.runout writes strings, integers, floats, booleans, variables and expressions with a newline each" {
+    provide { std.sys.Stdio.Capture } {
+        std.runout("Hello, World!")
+        std.runout(123)
+        std.runout(-7)
+        std.runout(3.14)
+        std.runout(true)
+        std.runout(false)
+        let name = "LAXI"
+        std.runout(name)
+        std.runout(10 + 20)
+        std.runout("${name} ${10 + 20}")
+        std.runout((7, "x"))
+        std.runout(RunoutPoint { x: 1, y: 2 })
+        assert std.sys.Stdio.Capture.stdout_text()? == "Hello, World!\n123\n-7\n3.14\ntrue\nfalse\nLAXI\n30\nLAXI 30\n(7, x)\n(1, 2)\n"
+        assert std.sys.Stdio.Capture.stderr_bytes().len() == 0u64
+    }
+}
+
+test "std.runout passes UTF-8 text through unchanged and adds exactly one newline" {
+    provide { std.sys.Stdio.Capture } {
+        std.runout("héllo-😀")
+        std.runout("")
+        assert std.sys.Stdio.Capture.stdout_text()? == "héllo-😀\n\n"
+    }
+}
+
+test "Stdio.runout op writes through write_out on layers that do not override it" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.runout("direct")
+        assert std.sys.Stdio.Capture.stdout_text()? == "direct\n"
+    }
+    provide { StdioChunks } {
+        std.runout("chunked")
+    }
+}
+
+test "std.runout drops failed writes instead of failing, on broken-pipe and full layers" {
+    provide { std.sys.Stdio.BrokenPipe } {
+        std.runout("nobody is listening")
+    }
+    provide { std.sys.Stdio.Full } {
+        std.runout("no room")
+    }
+    provide { std.sys.Stdio.Null } {
+        std.runout("discarded")
+    }
+}

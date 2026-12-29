@@ -151,11 +151,11 @@ pub fn new_lib_laxi(pkg: str) -> str {
 
 /// Generated `main.laxi` content (strictly UTF-8, LF): canonical semicolon-free `namespace`
 /// header (shared with `new_lib_laxi`), minimal idiomatic package with an
-/// auto-wired `Stdio` greeting (`main` declares `needs`/`fails` directly, no `provide` or `run`)
-/// and one passing `test` block. Every public item says `pub`, and the package declares no
-/// `caps`/`test_caps` ceremony.
+/// auto-wired `Stdio` greeting (`main` declares `needs` directly, prints with `std.runout`, no
+/// `provide` or `run`) and one passing `test` block. Every public item says `pub`, and the
+/// package declares no `caps`/`test_caps` ceremony.
 pub fn new_main_laxi(pkg: str) -> str {
-    "namespace $pkg\n\npub fn greet() -> str {\n    \"hello from $pkg\\n\"\n}\n\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    std.sys.Stdio.write_out(greet())?\n}\n\ntest \"greets\" {\n    assert greet() == \"hello from $pkg\\n\"\n}\n"
+    "namespace $pkg\n\npub fn greet() -> str {\n    \"hello from $pkg\"\n}\n\npub fn main() needs { std.sys.Stdio } {\n    std.runout(greet())\n}\n\ntest \"greets\" {\n    assert greet() == \"hello from $pkg\"\n}\n"
 }
 
 /// Generated `.gitignore` content (strictly UTF-8, LF).

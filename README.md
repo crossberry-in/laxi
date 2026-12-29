@@ -134,6 +134,41 @@ git clone https://github.com/crossberry-in/laxi.git
 cd laxi
 ```
 
+### First program
+
+`runout()` is LAXI's standard output function: it shows any value and
+adds a newline. In a project created with `laxi new hello`, `main.laxi`
+can be as small as:
+
+```laxi
+namespace hello
+
+pub fn main() needs { std.sys.Stdio } {
+    std.runout("Hello, World!")
+    std.runout(123)
+    let name = "LAXI"
+    std.runout(name)
+    std.runout(10 + 20)
+}
+```
+
+Output:
+
+```text
+Hello, World!
+123
+LAXI
+30
+```
+
+Strings, integers, floats, booleans, variables, expressions and any type
+with a `std.Show` implementation print the same way; several values on
+one line go in one interpolated string, as in `std.runout("$a and $b")`.
+`main` declares `needs { std.sys.Stdio }` because printing is an effect,
+and `runout` itself never fails — a failed write is dropped. Use
+`std.sys.Stdio.write_out(bytes)?` when you need raw bytes or handled
+write errors, and `std.sys.Stdio.eprintln(s)` for standard error.
+
 ### Read the documentation
 
 Recommended starting points:

@@ -148,9 +148,10 @@ test "laxi new: clean scaffold in TempDir writes UTF-8 LF files, valid manifest,
 
         let parsed = laxi.parse(main_txt)?
         assert parsed.ns == "hello"
-        assert main_txt.contains("hello from hello\\n") && main_txt.contains("test \"greets\"")
+        assert main_txt.contains("hello from hello") && main_txt.contains("test \"greets\"")
         assert main_txt.starts_with("namespace hello\n\n") && !main_txt.contains("namespace hello;")
-        assert main_txt.contains("pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError }")
+        assert main_txt.contains("pub fn main() needs { std.sys.Stdio }")
+        assert main_txt.contains("std.runout(greet())")
         assert !main_txt.contains("provide")
         assert !main_txt.contains("SystemStdio")
         assert !main_txt.contains("pub fn run")
@@ -2425,7 +2426,7 @@ test "laxi new: lib.laxi and main.laxi share the canonical namespace header" {
     assert lib.starts_with("namespace demo\n") && !lib.contains("namespace demo;")
     assert main.starts_with("namespace demo\n") && !main.contains("namespace demo;")
     assert lib == "namespace demo\n\npub fn greet() -> str {\n    \"hello from demo\\n\"\n}\n\ntest \"greets\" {\n    assert greet() == \"hello from demo\\n\"\n}\n"
-    assert main == "namespace demo\n\npub fn greet() -> str {\n    \"hello from demo\\n\"\n}\n\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    std.sys.Stdio.write_out(greet())?\n}\n\ntest \"greets\" {\n    assert greet() == \"hello from demo\\n\"\n}\n"
+    assert main == "namespace demo\n\npub fn greet() -> str {\n    \"hello from demo\"\n}\n\npub fn main() needs { std.sys.Stdio } {\n    std.runout(greet())\n}\n\ntest \"greets\" {\n    assert greet() == \"hello from demo\"\n}\n"
 }
 
 test "b2990: laxi new binary .gitignore ignores the built binary stem" {
