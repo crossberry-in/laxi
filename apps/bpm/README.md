@@ -12,13 +12,13 @@ laxi build bpm.main -o bpm
 
 ## Install
 
-`bpm` is published through Anomaly Releases as its own app with its own version, separate from
+`bpm` is published through Laxi Releases as its own app with its own version, separate from
 the compiler and the other Laxi tools:
 
 ```sh
 brew install crossberry-in/tap/bpm   # macOS arm64, Linux x64
 yay -S bpm-bin                   # Arch
-curl -fsSL https://anoma.ly/release/bpm/cli/stable/linux-x64 | tar -xz     # or macos-arm64
+# or download the release archive from https://github.com/crossberry-in/laxi/releases/bpm
 ```
 
 Releases run from `.github/workflows/release-tool.yml` on `main` by manual dispatch (tool `bpm`,

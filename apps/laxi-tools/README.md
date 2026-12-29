@@ -18,7 +18,7 @@ the Laxi drop-in automatically with zero system-prompt instructions.
 
 Install the suite with Homebrew (`brew install crossberry-in/tap/laxi-tools`, which pulls in every
 tool), the AUR (`yay -S laxi-tools-bin` plus the tools' `-bin` packages), or an archive from
-[Anomaly Releases](https://anoma.ly/release/laxi-tools/cli/stable.json), then activate the default drop-in shims (`rg`, `fd`):
+[Laxi Releases](https://github.com/crossberry-in/laxi/releases/laxi-tools), then activate the default drop-in shims (`rg`, `fd`):
 
 ```sh
 laxi-tools shim

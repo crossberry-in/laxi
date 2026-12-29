@@ -7,7 +7,7 @@ All notable changes to `bpm` are recorded here. The format follows
 ## 0.1.3 — 2026-12-16
 
 - Rebuilt on the current standard library. This release is also the first `bpm` stable release to
-  reach the AUR and Homebrew since 0.1.1; 0.1.2 was published to Anomaly Releases only.
+  reach the AUR and Homebrew since 0.1.1; 0.1.2 was published to Laxi Releases only.
 
 ## 0.1.2 — 2026-12-15
 

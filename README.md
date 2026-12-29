@@ -4,7 +4,7 @@
 
 **A stupidly fast language for building anything.**
 
-[Website](https://github.com/crossberry-in/laxi) · [Get started](#get-started) · [Guide](docs/guide/README.md) · [Examples](examples/README.md)
+[GitHub](https://github.com/crossberry-in/laxi) · [Get started](#get-started) · [Guide](docs/guide/README.md) · [Examples](examples/README.md)
 
 </div>
 

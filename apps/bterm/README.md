@@ -99,7 +99,7 @@ laxi build --dev bterm.main -o /tmp/bterm
   40 pt unified titlebar clear of the 138 pt host caption buttons with `HTCLIENT` cutouts for tabs
   and actions, and registers global Quick Terminal hotkeys via Win32 virtual key codes.
   `package.laxi` embeds the multi-size `assets/bterm.ico` icon and `VERSIONINFO` metadata
-  (`Laxi Terminal`, `Anomaly`) via `Package.windows`.
+  via `Package.windows`.
 - **Exit behavior:** in the multi-pane host, a pane whose child exits with status `0` closes
   automatically (closing its tab if last, its window if last, and exiting when no windows remain).
   Non-zero exits keep the pane open with an inline status banner until `Enter`, `Space`, or the

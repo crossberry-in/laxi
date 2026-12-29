@@ -20,4 +20,4 @@ Unzip the archive anywhere and put `%TOOL%.exe` on your `PATH`.
 - `THIRD-PARTY-NOTICES.md` (third-party component notices)
 - `UNICODE-LICENSE.txt` (the Unicode data notice for the regex and text tables in the binary)
 
-The archive's SHA-256 is published in https://anoma.ly/release/%TOOL%/cli/%CHANNEL%.json.
+The archive's SHA-256 is published with the release at https://github.com/crossberry-in/laxi/releases.

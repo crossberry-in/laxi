@@ -6,13 +6,13 @@ the compiler. Both run on `dev` or `production`, and neither changes a file it h
 ## Release a tool
 
 [`.github/release/tools.json`](../.github/release/tools.json) lists the tools and their targets.
-Each tool is its own app at `https://anoma.ly/release/<tool>` with its own version.
+Each tool is its own app, published as its own GitHub release (`https://github.com/crossberry-in/laxi/releases/<tool>`), with its own version.
 
 1. Bump the `VERSION_TRIPLE` (or `VERSION`) const in the tool's app and merge it to `dev`. The version
    lives nowhere else, and the built binary must print it for `--version`. `bawk` is `apps/bawk2`;
    every other tool is `apps/<tool>`.
 2. Run **Actions → Release a tool** on `dev` with the tool and the `dev` channel.
-3. Check `https://anoma.ly/release/<tool>/cli/dev.json`.
+3. Check the `dev` release at `https://github.com/crossberry-in/laxi/releases/<tool>`.
 4. Run it again on `production` with the `stable` channel.
 
 A `stable` run also updates the `<tool>-bin` AUR package and the formula in
@@ -29,7 +29,7 @@ publishing. To fix a bad release, publish a new version or roll back with the re
 | `macos-arm64` | Apple silicon |
 | `windows-x64` | x86-64-v3 (AVX2), Windows 10 or newer |
 
-Users download from `https://anoma.ly/release/<tool>/cli/stable/<target>`, or install `<tool>-bin`
+Users download the archive for their target from `https://github.com/crossberry-in/laxi/releases/<tool>`, or install `<tool>-bin`
 from the AUR or `crossberry-in/tap/<tool>` with Homebrew.
 
 ### Add a tool
@@ -94,9 +94,8 @@ A release holds the Linux x86-64, Linux arm64, macOS arm64 and Windows x86-64 ar
 
 Windows x86-64 is experimental in `0.x` and is built automatically during `compiler-release.yml`
 by calling `.github/workflows/windows.yml` cold-bootstrap on the release commit (builds the compiler
-until two stages match, verifies the archive, and tests the installer). Both GitHub Releases and
-`anoma.ly/release` (`windows-x64`) include it by default; pass `-f include_windows=false` to omit
-it.
+until two stages match, verifies the archive, and tests the installer). GitHub Releases
+(`windows-x64`) include it by default; pass `-f include_windows=false` to omit it.
 
 ### Before you change an archive
 
@@ -150,5 +149,5 @@ In GitHub Actions:
 It reads the `toolchain` pin and caches the compiler and fetched packages. Passing `token:` signs
 `gh` in on the runner, so use that only on throwaway runners.
 
-Tool releases from before Anomaly Releases stay at `https://github.com/crossberry-in/laxi/releases/<tool>/` so old
+Earlier tool releases stay at `https://github.com/crossberry-in/laxi/releases/<tool>/` so old
 installers keep working.
