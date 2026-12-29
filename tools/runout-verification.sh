@@ -145,18 +145,24 @@ cmd_build() {
   sh tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/bootstrap-ws" 2>&1 | tee "$LOGDIR/stage-bootstrap-ws.log"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage-bootstrap-ws "$LOGDIR/stage-bootstrap-ws.log"
   # Bridge for the pre-rename seed: blood 0.0.26 only recognizes package.blood
-  # manifests and *.blood sources, while the staged tree is package.laxi/*.laxi.
-  # Alias every staged .laxi to its .blood name (hardlinks; verification-only
-  # scaffolding in the staged copy — the checkout itself is untouched).
-  echo "--- bridging staged ws for pre-rename seed (.blood aliases)"
+  # manifests, *.blood sources, and blood/compiler/std namespace realms, while
+  # the staged tree is package.laxi/*.laxi declaring laxi.* namespaces. Alias
+  # every staged .laxi to its .blood name (hardlinks), then lexer-rewrite the
+  # module roots in code regions only (tools/runout-bridge.py; literals and
+  # comments preserved, so stage-1 still operates on the real checkout).
+  # Verification-only scaffolding in the staged copy; checkout untouched.
+  echo "--- bridging staged ws for pre-rename seed (.blood aliases + namespace roots)"
   (cd "$RUNNER_TEMP/bootstrap-ws" && find . -name '*.laxi' -type f -print0 | while IFS= read -r -d '' f; do
      cp -al "$f" "${f%.laxi}.blood" 2>/dev/null || cp -p "$f" "${f%.laxi}.blood"
    done) 2>&1 | tee "$LOGDIR/bridge-alias.log"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log bridge-alias "$LOGDIR/bridge-alias.log"
+  python3 tools/runout-bridge.py "$RUNNER_TEMP/bootstrap-ws" 2>&1 | tee -a "$LOGDIR/bridge-alias.log"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log bridge-rewrite "$LOGDIR/bridge-alias.log"
   ls "$RUNNER_TEMP/bootstrap-ws/package.blood" "$RUNNER_TEMP/bootstrap-ws/workspace.blood" 2>&1 | tee -a "$LOGDIR/bridge-alias.log"
-  echo "--- seed builds stage-1 (laxi.drive.main)"
+  grep -m1 "entry:" "$RUNNER_TEMP/bootstrap-ws/package.blood" | tee -a "$LOGDIR/bridge-alias.log"
+  echo "--- seed builds stage-1 (blood.drive.main, bridged staged tree)"
   rm -rf -- "$RUNNER_TEMP/stage1-db" "$RUNNER_TEMP/laxi-pr"
-  (cd "$RUNNER_TEMP/bootstrap-ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" laxi.drive.main -o "$RUNNER_TEMP/laxi-pr") \
+  (cd "$RUNNER_TEMP/bootstrap-ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
     2>&1 | tee "$LOGDIR/stage1-build.log"
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail_with_log stage1-build "$LOGDIR/stage1-build.log"
   echo "--- stage1-build.log tail:"; tail -n 20 "$LOGDIR/stage1-build.log"
