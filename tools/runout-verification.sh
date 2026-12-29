@@ -194,19 +194,23 @@ cmd_build() {
         done
       } > "$ws/bridge_shim.c"
       echo "--- bridge shim:"; cat "$ws/bridge_shim.c"
-      python3 - "$ws/package.blood" <<'PYEOF'
-import re, sys
-p = sys.argv[1]
+      clang -c "$ws/bridge_shim.c" -o "$ws/bridge_shim.o" || fail_with_log shim-compile "$LOGDIR/stage1-build.log"
+      echo "DIAG shim object (driver-built):"; nm "$ws/bridge_shim.o" 2>&1 | sed 's/^/DIAG nm: /'
+      python3 - "$ws/package.blood" "$ws/bridge_shim.o" <<'PYEOF'
+import sys
+p, obj = sys.argv[1], sys.argv[2]
 s = open(p).read()
+# ld_flags passes the prebuilt shim object straight to the link driver,
+# bypassing c_sources native-unit merging (which did not reach the link).
 ffi = '''    ffi: Ffi {
         symbols: ["__laxi_*", "__blood_*", "laxi_*", "blood_*"]
-        common: Link { c_sources: ["bridge_shim.c"] }
+        common: Link { ld_flags: ["%s"] }
     }
-'''
+''' % obj
 i = s.rstrip().rfind("}")
 s = s[:i] + ffi + s[i:]
 open(p, "w").write(s)
-print("patched staged package.blood with ffi shim link")
+print("patched staged package.blood with ld_flags shim object")
 PYEOF
       # Fresh --db: the first build's store may have frozen the manifest graph.
       rm -rf -- "$RUNNER_TEMP/stage1-db-shim"
@@ -216,16 +220,16 @@ PYEOF
         {
           echo "DIAG shim-build diagnostics:"
           echo "DIAG undefined symbols: $(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build2.log" | sort -u | tr '\n' ' ')"
-          if clang -c "$ws/bridge_shim.c" -o "$RUNNER_TEMP/bridge_shim.o" 2>&1; then
-            echo "DIAG shim object symbols:"; nm "$RUNNER_TEMP/bridge_shim.o" 2>&1 | head -n 20
+          if clang -c "$ws/bridge_shim.c" -o "$RUNNER_TEMP/bridge_shim2.o" 2>&1; then
+            echo "DIAG shim object symbols:"; nm "$RUNNER_TEMP/bridge_shim2.o" 2>&1 | head -n 20 | sed 's/^/DIAG nm: /'
           else
             echo "DIAG shim manual compile FAILED"
           fi
-          echo "DIAG seed dir listing:"; ls "$RUNNER_TEMP/seed" 2>&1
+          echo "DIAG seed dir listing:"; ls "$RUNNER_TEMP/seed" 2>&1 | sed 's/^/DIAG ls: /'
           echo "DIAG seed prelude blood_* symbols:"
-          nm "$RUNNER_TEMP"/seed/* 2>/dev/null | grep -E "blood_arg|blood_rt_run_job|__blood_rt_thread_init" | head -n 10
+          nm "$RUNNER_TEMP"/seed/* 2>/dev/null | grep -E "blood_arg|blood_rt_run_job|__blood_rt_thread_init" | head -n 10 | sed 's/^/DIAG pre: /'
           echo "DIAG objects mentioning bridge_shim in cache:"
-          find "$RUNNER_TEMP/pr-cache" /home/runner/.cache -iname '*bridge*' 2>/dev/null | head -n 10
+          find "$RUNNER_TEMP/pr-cache" /home/runner/.cache -iname '*bridge*' 2>/dev/null | head -n 10 | sed 's/^/DIAG find: /'
           echo "--- bridge_shim.c:"; cat "$ws/bridge_shim.c"
           echo "--- staged package.blood (tail):"; tail -n 15 "$ws/package.blood"
         } >> "$LOGDIR/stage1-build2.log"
