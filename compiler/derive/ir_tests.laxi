@@ -1,0 +1,231 @@
+namespace laxi.derive;
+
+/// The hand `construct_name` table that laxi.Name replaced, frozen as it was at its last commit,
+/// as (variant, spelling) pairs. `tools/par` and the censuses read these strings byte for byte.
+pub fn old_construct_names() -> Vec<(laxi.Construct, str)> {
+    [
+        (laxi.Construct.For, "for"),
+        (laxi.Construct.Assign, "assign"),
+        (laxi.Construct.ByteSlice, "byte_slice"),
+        (laxi.Construct.Is, "is"),
+        (laxi.Construct.Destructure, "destructure"),
+        (laxi.Construct.Assert, "assert"),
+        (laxi.Construct.Region, "region"),
+        (laxi.Construct.Provide, "provide"),
+        (laxi.Construct.Scope, "scope"),
+        (laxi.Construct.FailValue, "fail_value"),
+        (laxi.Construct.Quote, "quote"),
+        (laxi.Construct.Guard, "guard"),
+        (laxi.Construct.VariantType, "variant_type"),
+        (laxi.Construct.FieldDefault, "field_default"),
+        (laxi.Construct.IndexNominal, "index_nominal"),
+        (laxi.Construct.Requires, "requires"),
+        (laxi.Construct.IntrinsicFails, "intrinsic_fails"),
+        (laxi.Construct.GroupMember, "group_member"),
+        (laxi.Construct.DefKind, "def_kind"),
+        (laxi.Construct.IntrinsicBody, "intrinsic_body"),
+        (laxi.Construct.GenericTrait, "generic_trait"),
+        (laxi.Construct.BareParamImpl, "bare_param_impl"),
+        (laxi.Construct.AmbiguousImpl, "ambiguous_impl"),
+        (laxi.Construct.UnboundImplParam, "unbound_impl_param"),
+        (laxi.Construct.TraitOpForm, "trait_op_form"),
+        (laxi.Construct.TraitPath, "trait_path"),
+        (laxi.Construct.ImplDepth, "impl_depth"),
+        (laxi.Construct.ImplCall, "impl_call"),
+        (laxi.Construct.Refinement, "refinement"),
+        (laxi.Construct.UnsignedDep, "unsigned_dep"),
+        (laxi.Construct.FnTypeFrom, "fn_type_from"),
+        (laxi.Construct.TypeForm, "type_form"),
+        (laxi.Construct.Totality, "totality"),
+        (laxi.Construct.Malformed, "malformed")
+    ]
+}
+
+/// The hand `code_name` table that laxi.Name replaced, frozen as (code, spelling) pairs.
+pub fn old_code_names() -> Vec<(laxi.Code, str)> {
+    [
+        (laxi.Code.StoreError, "store_error"),
+        (laxi.Code.InternalError, "internal_error"),
+        (laxi.Code.UnsupportedDefKind, "unsupported_def_kind"),
+        (laxi.Code.UnsupportedType, "unsupported_type"),
+        (laxi.Code.UnsupportedPattern, "unsupported_pattern"),
+        (laxi.Code.InvalidIntrinsicSignature, "invalid_intrinsic_signature"),
+        (laxi.Code.TypeMismatch, "type_mismatch"),
+        (laxi.Code.InvalidOperator, "invalid_operator"),
+        (laxi.Code.UnknownField, "unknown_field"),
+        (laxi.Code.MissingStructField, "missing_struct_field"),
+        (laxi.Code.ExtraStructField, "extra_struct_field"),
+        (laxi.Code.InvalidIndexType, "invalid_index_type"),
+        (laxi.Code.InvalidPlace, "invalid_place"),
+        (laxi.Code.CannotMutateImmutableBorrow, "cannot_mutate_immutable_borrow"),
+        (laxi.Code.SealedFieldWrite, "sealed_field_write"),
+        (laxi.Code.MoveFromIndex, "move_from_index"),
+        (laxi.Code.InvalidInoutArgument, "invalid_inout_argument"),
+        (laxi.Code.AliasedCallArguments, "aliased_call_arguments"),
+        (laxi.Code.AliasedLoopSource, "aliased_loop_source"),
+        (laxi.Code.UseAfterMove, "use_after_move"),
+        (laxi.Code.RegionEscapeReturn, "region_escape_return"),
+        (laxi.Code.RegionEscapeAssign, "region_escape_assign"),
+        (laxi.Code.RegionEscapeLoopControl, "region_escape_loop_control"),
+        (laxi.Code.WorkerViolation, "worker_violation"),
+        (laxi.Code.TotalityViolation, "totality_violation"),
+        (laxi.Code.ContractViolationStatic, "contract_violation_static"),
+        (laxi.Code.LoopArityMismatch, "loop_arity_mismatch"),
+        (laxi.Code.LoopBreakTypeMismatch, "loop_break_type_mismatch"),
+        (laxi.Code.ForBreakValueWithoutElse, "for_break_value_without_else"),
+        (laxi.Code.LoopFallthrough, "loop_fallthrough"),
+        (laxi.Code.InfiniteLoopWithoutType, "infinite_loop_without_type"),
+        (laxi.Code.NonExhaustiveMatch, "non_exhaustive_match"),
+        (laxi.Code.UnreachableMatchArm, "unreachable_match_arm"),
+        (laxi.Code.InvalidConstExpression, "invalid_const_expression"),
+        (laxi.Code.ArgumentArityMismatch, "argument_arity_mismatch"),
+        (laxi.Code.ConventionMismatch, "convention_mismatch"),
+        (laxi.Code.LinearCopy, "linear_copy"),
+        (laxi.Code.LinearNotConsumed, "linear_not_consumed"),
+        (laxi.Code.ServiceWiring, "service_wiring"),
+        (laxi.Code.LayerServiceMismatch, "layer_service_mismatch"),
+        (laxi.Code.LayerCapturesBorrow, "layer_captures_borrow"),
+        (laxi.Code.MissingProvider, "missing_provider"),
+        (laxi.Code.AmbiguousProvider, "ambiguous_provider"),
+        (laxi.Code.ProviderCycle, "provider_cycle"),
+        (laxi.Code.InvalidErrorType, "invalid_error_type"),
+        (laxi.Code.UnhandledFailure, "unhandled_failure"),
+        (laxi.Code.UndeclaredFailure, "undeclared_failure"),
+        (laxi.Code.UnreachableCatchArm, "unreachable_catch_arm"),
+        (laxi.Code.UntypedLiteral, "untyped_literal"),
+        (laxi.Code.LiteralOutOfRange, "literal_out_of_range"),
+        (laxi.Code.TraitImpl, "trait_impl"),
+        (laxi.Code.DeriveAttr, "derive_attr"),
+        (laxi.Code.TypeArgument, "type_argument"),
+        (laxi.Code.DotCall, "dot_call"),
+        (laxi.Code.SecondClassClosure, "second_class_closure"),
+        (laxi.Code.ExternSignature, "extern_signature"),
+        (laxi.Code.RefutableLet, "refutable_let"),
+        (laxi.Code.LetElseFallsThrough, "let_else_falls_through"),
+        (laxi.Code.UnboundName, "unbound_name"),
+        (laxi.Code.UnclosedDelimiter, "unclosed_delimiter"),
+        (laxi.Code.OldSyntax, "old_syntax"),
+        (laxi.Code.UnterminatedString, "unterminated_string"),
+        (laxi.Code.DuplicateDefinition, "duplicate_definition"),
+        (laxi.Code.NotBuiltYet, "not_built_yet"),
+        (laxi.Code.LiveView, "live_view"),
+        (laxi.Code.CallAliases, "call_aliases"),
+        (laxi.Code.ViewEscapes, "view_escapes"),
+        (laxi.Code.CopyOfHandle, "copy_of_handle"),
+        (laxi.Code.MutPlaceEmpty, "mut_place_empty"),
+        (laxi.Code.OwnershipUncertified, "ownership_uncertified"),
+        (laxi.Code.Syntax, "syntax_error")
+    ]
+}
+
+/// The stage-gap Constructs added after the hand table was frozen: each names one piece of work
+/// a stage does not handle yet, and the censuses read the spelling. Pinned, not derived twice.
+pub fn stage_construct_names() -> Vec<(laxi.Construct, str)> {
+    [
+        (laxi.Construct.FieldBorn, "field_born"),
+        (laxi.Construct.ForeignOpMix, "foreign_op_mix"),
+        (laxi.Construct.Todo, "todo"),
+        (laxi.Construct.BundleItems, "bundle_items"),
+        (laxi.Construct.ImplOps, "impl_ops"),
+        (laxi.Construct.Layer, "layer"),
+        (laxi.Construct.LayerStep, "layer_step"),
+        (laxi.Construct.CalleeFacts, "callee_facts"),
+        (laxi.Construct.SharedNode, "shared_node"),
+        (laxi.Construct.FixedPoint, "fixed_point"),
+        (laxi.Construct.LinkRuntime, "link_runtime"),
+        (laxi.Construct.PrintLiteral, "print_literal"),
+        (laxi.Construct.PrintName, "print_name"),
+        (laxi.Construct.PrintDerived, "print_derived"),
+        (laxi.Construct.PrintBinder, "print_binder"),
+        (laxi.Construct.WriteShape, "write_shape"),
+        (laxi.Construct.WriteExpansion, "write_expansion"),
+        (laxi.Construct.WriteControl, "write_control"),
+        (laxi.Construct.WriteCall, "write_call"),
+        (laxi.Construct.ForeignDeclaration, "foreign_declaration"),
+        (laxi.Construct.InvalidBir, "invalid_bir"),
+        (laxi.Construct.TraitObject, "trait_object")
+    ]
+}
+
+/// The Codes added after the hand table was frozen (`codes.laxi`).
+pub fn late_code_names() -> Vec<(laxi.Code, str)> {
+    [
+        (laxi.Code.NotCopyable, "not_copyable"),
+        (laxi.Code.ReservedCopy, "reserved_copy"),
+        (laxi.Code.MovedReadParam, "moved_read_param"),
+        (laxi.Code.InvalidRepr, "invalid_repr"),
+        (laxi.Code.JumpOutOfDefer, "jump_out_of_defer"),
+        (laxi.Code.EffectKindMismatch, "effect_kind_mismatch"),
+        (laxi.Code.LoopMoveCapture, "loop_move_capture"),
+        (laxi.Code.BlockExpand, "block_expand"),
+        (laxi.Code.MissingRuntime, "missing_runtime"),
+        (laxi.Code.Emit, "emit"),
+        (laxi.Code.ManifestRefused, "manifest_refused"),
+        (laxi.Code.TypedHole, "typed_hole"),
+        (laxi.Code.InvalidCopy, "invalid_copy"),
+        (laxi.Code.OrphanImpl, "orphan_impl"),
+        (laxi.Code.OverlappingImpl, "overlapping_impl"),
+        (laxi.Code.InvalidPatternGuard, "invalid_pattern_guard"),
+        (laxi.Code.TestEngineUnavailable, "test_engine_unavailable"),
+        (laxi.Code.BlanketImpl, "blanket_impl"),
+        (laxi.Code.PrivacyViolation, "privacy_violation"),
+        (laxi.Code.SealedFieldRead, "sealed_field_read"),
+        (laxi.Code.DbgInExternal, "dbg_in_external"),
+        (laxi.Code.UndeclaredDep, "undeclared_dep"),
+    ]
+}
+
+test "every Construct of the old construct_name table prints the same name" {
+    let rows = old_construct_names()
+    let wrong: Vec<str> = []
+    for (c, text) in rows { if laxi.Name.name(c) != text { wrong.push(text.clone()) } }
+    assert rows.len() == 34
+    assert wrong.len() == 0
+}
+
+test "every Feature prints its old feature_name, a Construct as construct: <name>" {
+    let plain: Vec<(laxi.Feature, str)> = [(laxi.Feature.Generics, "generics"), (laxi.Feature.TraitCall, "trait_call"), (laxi.Feature.Closure, "closure"), (laxi.Feature.Service, "service"), (laxi.Feature.Region, "borrowed_view"), (laxi.Feature.Concurrency, "concurrency"), (laxi.Feature.ConstCall, "const_call"), (laxi.Feature.Effects, "effects"), (laxi.Feature.Budget, "budget"), (laxi.Feature.Ownership, "ownership"), (laxi.Feature.Other, "other")]
+    let wrong: Vec<str> = []
+    for (f, text) in plain { if laxi.feature_name(f) != text { wrong.push(text.clone()) } }
+    for (c, text) in old_construct_names() { if laxi.feature_name(laxi.Feature.Construct { what: c }) != "construct: ${text}" { wrong.push(text.clone()) } }
+    assert wrong.len() == 0
+}
+
+test "the Construct and Code tables are one row per variant" {
+    let constructs: Vec<(laxi.Construct, str)> = []
+    for (c, text) in old_construct_names() { constructs.push((c, text.clone())) }
+    for (c, text) in stage_construct_names() { constructs.push((c, text.clone())) }
+    let wrong: Vec<str> = []
+    let seen_constructs: Set<str> = Set.new()
+    for (c, text) in constructs {
+        if laxi.feature_name(.Construct { what: c }) != "construct: ${text}" {
+            wrong.push(text.clone())
+        }
+        let _ = seen_constructs.insert_str_view(text)
+    }
+    let codes = old_code_names()
+    for (c, text) in late_code_names() { codes.push((c, text.clone())) }
+    let bad: Vec<str> = []
+    let seen_codes: Set<str> = Set.new()
+    for (c, text) in codes {
+        if laxi.code_name(c) != text {
+            bad.push(text.clone())
+        }
+        let _ = seen_codes.insert_str_view(text)
+    }
+    assert constructs.len() == std.Variants.count<laxi.Construct>()
+    assert codes.len() == std.Variants.count<laxi.Code>()
+    assert wrong.len() == 0
+    assert bad.len() == 0
+    assert seen_constructs.len() == constructs.len()
+    assert seen_codes.len() == codes.len()
+}
+
+test "every Code of the old code_name table prints the same name, Syntax as syntax_error" {
+    let rows = old_code_names()
+    let wrong: Vec<str> = []
+    for (c, text) in rows { if laxi.code_name(c) != text { wrong.push(text.clone()) } }
+    assert rows.len() == 71
+    assert wrong.len() == 0
+    assert laxi.code_name(laxi.Code.Syntax) == "syntax_error"
+}

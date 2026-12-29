@@ -1,0 +1,6 @@
+/// `laxi_binsec`: BINSEC/Rel constant-time verification driver for `std.crypto`.
+Package {
+    name: "laxi_binsec"
+    src: "src"
+    entry: "laxi_binsec.main"
+}

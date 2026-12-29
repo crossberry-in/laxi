@@ -1,0 +1,24 @@
+/// Regression tests for `prof_k2_prove_targets` on operands ending in `.laxi`.
+namespace laxi.drive
+
+test "prof_k2_prove_targets resolves unmatched .laxi operands as symbols" {
+    let obs = Map.new<str, laxi_core.ContentDigest>()
+    let digest = laxi.query.as_digest(laxi.ingest.source_digest(""))
+    obs.insert("src/lib.laxi", digest)
+    obs.insert("present.laxi", digest)
+    let prog = laxi.drive_core.PkgProgram { root: .None, files: [], pkgs: [] }
+    let sym = V2Decl { path: "src/lib.laxi", ..qv2_held("app", "laxi") }
+    let in_file = V2Decl { path: "present.laxi", ..qv2_held("other", "from_file") }
+    let shadowed = V2Decl { path: "src/lib.laxi", ..qv2_held("present", "laxi") }
+    let decls: Vec<V2Decl> = [sym.clone(), in_file.clone(), shadowed]
+    assert prof_k2_prove_targets(".", obs, prog, decls.view_of(), ["app.laxi"])
+        == .Ok([sym.name.clone()])
+    assert prof_k2_prove_targets(".", obs, prog, decls.view_of(), ["r#app.laxi"])
+        == .Ok([sym.name])
+    assert prof_k2_prove_targets(".", obs, prog, decls.view_of(), ["present.laxi"])
+        == .Ok([in_file.name])
+    assert prof_k2_prove_targets(".", obs, prog, decls.view_of(), ["missing.laxi"])
+        == .Err("missing.laxi")
+    assert prof_k2_prove_targets(".", obs, prog, decls.view_of(), ["src/missing.laxi"])
+        == .Err("src/missing.laxi")
+}

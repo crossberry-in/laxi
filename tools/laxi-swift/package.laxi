@@ -1,0 +1,6 @@
+Package {
+    name: "laxi_swift"
+    entry: "laxi_swift.main"
+    deps: [Dep { name: "abi", caps: [] }]
+    ffi: Ffi {}
+}

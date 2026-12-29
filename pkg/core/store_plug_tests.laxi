@@ -1,0 +1,130 @@
+/// Conformance fixture only: one constant definition and one SQL file.
+/// Deliberately refuses edits outside this narrow script. No compiler or store dependency.
+namespace laxi_core.plug
+
+priv struct Pair {
+    priv tip: laxi_core.Snapshot
+    priv row: laxi_core.DefEntry
+    priv asset: laxi_core.AssetSpec
+    priv bytes: Vec<u8>
+}
+
+priv fn snapshot(row: laxi_core.DefEntry, asset: laxi_core.AssetSpec, bytes: [u8], parents: laxi_core.Parents) -> laxi_core.Snapshot {
+    let entry = laxi_core.AssetEntry { spec: asset.clone(), blob: laxi_core.blob_id(bytes) }
+    let image = laxi_core.WorkspaceImage {
+        definitions: laxi_core.blob_id(laxi_core.packed((row.id, row.content)))
+        bindings: laxi_core.blob_id(laxi_core.packed((row.id, row.name.clone())))
+        assets: laxi_core.blob_id(laxi_core.packed(entry))
+    }
+    laxi_core.Snapshot { image, indexes: laxi_core.blob_id(laxi_core.packed(row.id)), parents }
+}
+
+impl laxi_core.LaxiStore for Pair {
+    fn commit_batch(mut store: Self, base_snapshot: laxi_core.Snapshot, move edits: Vec<laxi_core.EditOp>)
+        -> Result<laxi_core.Snapshot, laxi_core.Conflict> {
+        if store.tip != base_snapshot { return .Err(.UnknownBase(base_snapshot.id())) }
+        if edits.len() == 0 { return .Ok(store.tip) }
+        let next = store.clone()
+        let renamed = false
+        let written = false
+        for op in edits {
+            match op {
+                laxi_core.EditOp.RenameDef { id, name } if !renamed && id == next.row.id => {
+                    renamed = true
+                    next.row.name = name.clone()
+                }
+                laxi_core.EditOp.PutAsset { spec, bytes } if !written && spec.path == next.asset.path => {
+                    written = true
+                    next.asset = spec.clone()
+                    next.bytes = bytes.clone()
+                }
+                _ => { return .Err(.InvalidBatch) }
+            }
+        }
+        next.tip = snapshot(next.row, next.asset, next.bytes, .One(base_snapshot.id()))
+        if next.tip.image == store.tip.image { return .Ok(store.tip) }
+        store = move next
+        .Ok(store.tip)
+    }
+}
+
+/// This plug exposes just one source selector to the generic engine.
+impl laxi_core.SnapshotSource for Pair {
+    fn pin(s: Self, base: Option<laxi_core.SnapshotId>) -> laxi_core.SnapshotView fails { laxi_core.SourceFault } {
+        let head = s.tip.id()
+        let fence = laxi_core.PublishFence {
+            scope: laxi_core.digest("plug", b"branch"), head
+            generation: laxi_core.CheckoutGen { value: 0 }, exact: head.root
+        }
+        let delta: laxi_core.Delta = if base == .Some(head) {
+            .Changes { base: head, touched: [], events: [] }
+        } else { .Reconcile }
+        laxi_core.SnapshotView { fence, delta }
+    }
+    fn keys(s: Self, at: laxi_core.SnapshotId) -> Vec<laxi_core.InputKey> fails { laxi_core.SourceFault } {
+        if s.tip.id() != at { fail laxi_core.SourceFault.Superseded }
+        [laxi_core.asset_key(s.asset.path)]
+    }
+    fn fetch(s: Self, at: laxi_core.SnapshotId, key: laxi_core.InputKey) -> laxi_core.Input fails { laxi_core.SourceFault } {
+        if s.tip.id() != at { fail laxi_core.SourceFault.Superseded }
+        if key != laxi_core.asset_key(s.asset.path) { fail laxi_core.SourceFault.Unavailable }
+        laxi_core.Input { bytes: .Some(s.bytes.view_of()), stability: s.asset.stability }
+    }
+}
+
+impl laxi_core.Catalog for Pair {
+    fn definitions(s: Self, at: laxi_core.Snapshot) -> Vec<laxi_core.DefEntry> fails { laxi_core.SourceFault } {
+        if s.tip != at { fail laxi_core.SourceFault.Unavailable }
+        [s.row.clone()]
+    }
+    fn assets(s: Self, at: laxi_core.Snapshot) -> Vec<laxi_core.AssetEntry> fails { laxi_core.SourceFault } {
+        if s.tip != at { fail laxi_core.SourceFault.Unavailable }
+        [laxi_core.AssetEntry { spec: s.asset.clone(), blob: laxi_core.blob_id(s.bytes) }]
+    }
+    fn blob(s: Self, id: laxi_core.ContentDigest) -> [u8] fails { laxi_core.SourceFault } {
+        if laxi_core.blob_id(s.bytes) != id { fail laxi_core.SourceFault.Unavailable }
+        s.bytes.view_of()
+    }
+}
+
+priv fn asset_read(p: Pair) -> Option<laxi_core.Proposal> {
+    let key = laxi_core.asset_key(p.asset.path)
+    let h = laxi_core.digest("plug", b"toolchain")
+    let space = laxi_core.CacheSpace { toolchain: h, format: laxi_core.CACHE_FORMAT }
+    let probe = laxi_core.Probe { domain: laxi_core.domain(space, h, h, h), product: laxi_core.Product { subject: key.subject, phase: .Bake } }
+    let engine = Engine<Pair, Echo<Tape>> {}
+    .Some(laxi_core.Query.evaluate(mut engine, p, Echo<Tape> {}, probe) ?? return .None)
+}
+
+priv fn pair() -> Option<Pair> {
+    let id = laxi_core.DefId { hi: 21, lo: 2 }
+    let content = laxi_core.content_hash(laxi_core.DefContent { form: b"1", slots: [] })
+    let name = laxi_core.DefName { pkg: "sample", ns: "a", label: "old" }
+    let row = laxi_core.DefEntry { id, name, content }
+    let sql = laxi_core.WorkspacePath.parse("data.sql") ?? return .None
+    let asset = laxi_core.AssetSpec { path: sql, kind: .Text, mode: .Regular, stability: .Sealed }
+    let base = snapshot(row, asset, b"select 1", .Genesis)
+    .Some(Pair { tip: base, row, asset, bytes: b"select 1" })
+}
+
+priv fn asset_history() -> bool {
+    let p = pair() ?? return false
+    let base = p.tip
+    let .Tracked(first) = (asset_read(p) ?? return false).evidence else { return false }
+    let left: Vec<laxi_core.EditOp> = [.PutAsset { spec: p.asset.clone(), bytes: b"select 2" }]
+    let right: Vec<laxi_core.EditOp> = [.PutAsset { spec: p.asset.clone(), bytes: b"select 3" }]
+    let q = p.clone()
+    let .Ok(a) = laxi_core.LaxiStore.commit_batch(mut p, base, move left) else { return false }
+    let .Ok(b) = laxi_core.LaxiStore.commit_batch(mut q, base, move right) else { return false }
+    if a.id() == b.id() || a.image.assets == b.image.assets || a.image.definitions != b.image.definitions { return false }
+    let undo: Vec<laxi_core.EditOp> = [.PutAsset { spec: p.asset.clone(), bytes: b"select 1" }]
+    let .Ok(back) = laxi_core.LaxiStore.commit_batch(mut p, a, move undo) else { return false }
+    if back.image != base.image || back.id() == base.id() { return false }
+    let .Tracked(last) = (asset_read(p) ?? return false).evidence else { return false }
+    first == last
+}
+
+test "two asset-only branches differ; restoring bytes recovers the image and cache entry, not the revision" {
+    assert asset_history()
+}
+

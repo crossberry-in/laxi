@@ -1,0 +1,30 @@
+/// Checkout-owned sealed digest and cache-environment helpers shared by lint, b2b, and test planning.
+namespace laxi.drive;
+
+/// Sealed file digests from the accepted `k2-cache` checkout state when it matches `fence`.
+fn k2_sealed_checkout_digests(db: str, fence: laxi_core.PublishFence) -> Option<Vec<laxi_core.ContentDigest>> needs { std.sys.Fs } {
+    if db == "" { return .None }
+    let cache_dir = k2_cache_dir(db)
+    for kind in [laxi.query.IndexKind.BranchGreen, laxi.query.IndexKind.Selection] {
+        let .Some(seal) = (try laxi.query.read_index(cache_dir, kind)).ok() else { continue }
+        if seal.pin.fence != fence { continue }
+        let .Some(held) = seal.checkout else { continue }
+        if qv2_checkout_files(cache_dir, held) is .Some(files) { return .Some(files) }
+    }
+    .None
+}
+
+fn k2_sealed_checkout_map(digests: Option<Vec<laxi_core.ContentDigest>>, program: laxi.drive_core.PkgProgram) -> Option<Map<str, laxi_core.ContentDigest>> {
+    let .Some(vec) = digests else { return .None }
+    if vec.len() != program.files.len() { return .None }
+    let out = Map.with_capacity<str, laxi_core.ContentDigest>(vec.len())
+    for i in 0..vec.len() { out.insert(program.files[i].path.clone(), vec[i]) }
+    .Some(move out)
+}
+
+fn k2_cache_env_ok() -> bool needs { std.os.Libc } {
+    !laxi.drive_core.env_is_one("LAXI_RT_NOCACHE") &&
+        !laxi.drive_core.env_is_one("LAXI_NO_VERDICT_CACHE") &&
+        !laxi.drive_core.env_is_one("LAXI_QUERY_V2_COLD") &&
+        laxi.drive_core.VerifyMode.from_env() is .Remember
+}

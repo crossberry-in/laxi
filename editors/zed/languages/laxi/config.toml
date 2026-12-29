@@ -1,0 +1,14 @@
+name = "Laxi"
+grammar = "laxi"
+path_suffixes = ["laxi"]
+line_comments = ["// ", "/// "]
+tab_size = 4
+
+brackets = [
+  { start = "(", end = ")", close = true, newline = true },
+  { start = "[", end = "]", close = true, newline = true },
+  { start = "{", end = "}", close = true, newline = true },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string"] },
+]
+
+# Laxi has no /* */ comments, so no block comment pair here.

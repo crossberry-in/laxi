@@ -1,0 +1,28 @@
+# Laxi
+
+> A stupidly fast language for building anything. Laxi is memory-safe and has no garbage collector. It is in early pre-alpha, with no backward compatibility before 1.0. Cryptography and TLS are unaudited. Do not use them in production.
+
+## Install
+
+Follow the [README](https://github.com/crossberry-in/laxi#readme). It lists the supported platforms and prerequisites. Prebuilt compilers are on [GitHub Releases](https://github.com/crossberry-in/laxi/releases). If there is no archive for your platform, stop and say so.
+
+Ask before running an installer. Then check the toolchain with a new project:
+
+    laxi --version
+    laxi new hello && cd hello && laxi check && laxi test && laxi build && laxi run
+
+## Editors
+
+Setup for VS Code, Zed, Neovim and Sublime Text is in [`editors/`](https://github.com/crossberry-in/laxi/blob/HEAD/editors/README.md). `laxi lsp` is the language server.
+
+## Working with an agent
+
+Read `skills/laxi/SKILL.md` in the [repository](https://github.com/crossberry-in/laxi) before writing Laxi. The same directory contains examples and references. `laxi guide` explains the syntax and core rules. `laxi guide std` lists the standard library. After an edit, run `laxi check` and `laxi test`.
+
+## Checked examples
+
+The examples run on Laxi 0.0.19. The HTTP derive needs the `http` package and the airlock model needs `verify`. The shrinking test fails on purpose.
+
+- [A complete command-line program](./orbit.laxi.txt) with two tests.
+- Derives: [columns](./derive-soa.laxi.txt), [JSON](./derive-json.laxi.txt), [CLI](./derive-cli.laxi.txt), [HTTP](./derive-http.laxi.txt).
+- [Borrowing, effects and SIMD](./examples.laxi.txt), [concurrency](./concurrency.laxi.txt), [incremental](./incremental.laxi.txt), [refinement types](./refinements.laxi.txt), [shrinking](./shrinking.laxi.txt), [airlock model](./airlock.laxi.txt).

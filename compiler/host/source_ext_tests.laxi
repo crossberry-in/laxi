@@ -1,0 +1,200 @@
+/// Tests for the `.laxi` and `.\u{1FA78}` (U+1FA78) source-file extension helpers, test-file
+/// classification, discovery/collision/manifest rules, CLI dispatch, and LSP URI round-trips.
+namespace laxi.host
+
+priv fn ext_test_stem(path: str) -> str {
+    match strip_laxi_source_ext(path) {
+        .Some(s) => s.to_owned()
+        .None => ""
+    }
+}
+
+priv fn ext_test_discover_err(root: str) -> str needs { std.os.Libc } fails { laxi.drive.ManifestRefusal } {
+    let disk = laxi.drive_core.system_disk()
+    try {
+        let _ = laxi.drive_core.pkg_discover_tool(mut disk, root, [])?
+        ""
+    } catch {
+        laxi.drive_core.WorkspaceFault.Malformed { path, at } => "$path: $at"
+        laxi.drive_core.WorkspaceFault.Missing { path } => "missing:$path"
+        laxi.drive_core.WorkspaceFault.Unreadable { path } => "unreadable:$path"
+        _ => ?
+    }
+}
+
+test "source_ext accepts .laxi and U+1FA78 alias and rejects empty stems and variants" {
+    assert LAXI_SOURCE_EXT.len() == 6u64
+    assert LAXI_SOURCE_EXT_ALIAS.len() == 5u64
+    assert std.bytes.eq(LAXI_SOURCE_EXT_ALIAS, b".\xf0\x9f\xa9\xb8")
+    assert LAXI_SOURCE_EXTS.len() == 2u64
+
+    assert ext_test_stem("foo.laxi") == "foo"
+    assert ext_test_stem("foo.\u{1FA78}") == "foo"
+    assert ext_test_stem("a/b/c.\u{1FA78}") == "a/b/c"
+    assert ext_test_stem("a\\b\\c.\u{1FA78}") == "a\\b\\c"
+    assert ext_test_stem("caf\u{00E9}.\u{1FA78}") == "caf\u{00E9}"
+    assert ext_test_stem("*.\u{1FA78}") == "*"
+    assert ext_test_stem("**/*.\u{1FA78}") == "**/*"
+    assert has_laxi_source_ext("x.\u{1FA78}")
+    assert has_laxi_source_ext("x.laxi")
+
+    for bad in [
+        "",
+        ".laxi",
+        ".\u{1FA78}",
+        "dir/.laxi",
+        "dir/.\u{1FA78}",
+        "dir\\.laxi",
+        "dir\\.\u{1FA78}",
+        "foo.LAXI",
+        "foo.\u{1FA78}\u{FE0F}",
+        "foo.\u{1FA78}.bak",
+        "foo.rs",
+    ] {
+        assert !has_laxi_source_ext(bad)
+        assert strip_laxi_source_ext(bad) is .None
+    }
+
+    // Raw byte-suffix form accepts bare extensions, literal backslashes, and non-UTF-8 stems.
+    assert ends_with_laxi_source_ext(b".laxi")
+    assert ends_with_laxi_source_ext(b".\xf0\x9f\xa9\xb8")
+    assert ends_with_laxi_source_ext(b"d/.laxi")
+    assert ends_with_laxi_source_ext(b"d/.\xf0\x9f\xa9\xb8")
+    assert ends_with_laxi_source_ext(b"a\\.laxi")
+    assert ends_with_laxi_source_ext(b"\x80\\.laxi")
+    assert ends_with_laxi_source_ext(b"\x80\\.\xf0\x9f\xa9\xb8")
+    assert ends_with_laxi_source_ext(b"\xff.laxi")
+    assert ends_with_laxi_source_ext(b"\xff.\xf0\x9f\xa9\xb8")
+    assert !ends_with_laxi_source_ext(b"")
+    assert !ends_with_laxi_source_ext(b"laxi")
+    assert !ends_with_laxi_source_ext(b"\xff.\xf0\x9f\xa9\xb9")
+    assert !ends_with_laxi_source_ext(b"a.\xf0\x9f\xa9\xb8\xef\xb8\x8f")
+
+    // Test-file classification matches both extensions, slash/backslash, and TestFileScope.
+    for tp in [
+        "foo_tests.\u{1FA78}",
+        "foo_test.\u{1FA78}",
+        "foo_spec.\u{1FA78}",
+        "tests.\u{1FA78}",
+        "./tests.\u{1FA78}",
+        "sub/tests.\u{1FA78}",
+        "sub\\tests.\u{1FA78}",
+        "tests/helper.\u{1FA78}",
+    ] {
+        assert laxi.drive_core.is_test_file_path(tp)
+        assert laxi.emit.cdylib_is_test_file(tp)
+    }
+    assert !laxi.drive_core.is_test_file_path("foo_fixtures.\u{1FA78}")
+    assert laxi.drive_core.is_test_file_path("foo_fixtures.\u{1FA78}", .IncludeFixtures)
+    assert laxi.emit.cdylib_is_test_file("foo_fixtures.\u{1FA78}")
+    assert !laxi.drive_core.is_test_file_path("mytests.\u{1FA78}")
+    assert !laxi.drive_core.is_test_file_path("foo.\u{1FA78}")
+    assert !laxi.drive_core.manifest_data_file("package.\u{1FA78}")
+    assert !laxi.drive_core.manifest_data_file("workspace.\u{1FA78}")
+
+    // LSP URI percent-encoding round-trips 4-byte UTF-8 U+1FA78 on POSIX and Windows.
+    let p_uri = laxi.lsp.path_to_uri_in("/work/src/app.\u{1FA78}", .Posix)?
+    assert p_uri.contains("%F0%9F%A9%B8")
+    assert laxi.lsp.uri_to_path_in(p_uri, .Posix)? == "/work/src/app.\u{1FA78}"
+    let w_uri = laxi.lsp.path_to_uri_in("C:\\work\\app.\u{1FA78}", .Windows)?
+    assert laxi.lsp.uri_to_path_in(w_uri, .Windows)? == "C:\\work\\app.\u{1FA78}"
+
+    // CLI direct-script dispatch and `laxi map` globs accept the alias and reject bare `.laxi`.
+    let shebang = laxi.drive.parse_args(["hello.\u{1FA78}", "--json", "arg1"], "", .Compact)?
+    assert shebang.cmd is laxi.drive.Command.Run { target_entry: "hello.\u{1FA78}", .. }
+    assert (try laxi.drive.parse_args([".laxi"], "", .Compact)) is .Err(_)
+    assert (try laxi.drive.parse_args([".\u{1FA78}"], "", .Compact)) is .Err(_)
+    let map_glob = laxi.drive.parse_args(["map", "--sig", "src/**/*.\u{1FA78}"], "", .Compact)?
+    assert map_glob.cmd is laxi.drive.Command.Query { cmd: laxi.drive.QueryCmd.Map { req } }
+        && req.paths == ["src"] && req.patterns.is_empty()
+    let map_narrow = laxi.drive.parse_args(["map", "--sig", "src/foo*.\u{1FA78}"], "", .Compact)?
+    assert map_narrow.cmd is laxi.drive.Command.Query { cmd: laxi.drive.QueryCmd.Map { req } }
+        && req.paths == ["src/foo*.\u{1FA78}"] && req.patterns.is_empty()
+}
+
+test "discovery accepts U+1FA78 sources, rejects stem collisions, and keeps manifests .laxi-only" {
+    if std.os.target() is .Wasm { return }
+    provide { std.os.Libc, std.sys.SystemFs } {
+        let dir = laxi.drive_core.scratch_work_dir("source-ext-alias")?
+        defer { std.os.remove_all(dir) ?? () }
+
+        // 1. Valid package mixing .laxi and .\u{1FA78} (including src/workspace.\u{1FA78} module
+        //    and foo_tests.\u{1FA78} inferred into the .Test batch).
+        let ok_root = "$dir/ok"
+        std.sys.Fs.make_dir_all("$ok_root/src")?
+        std.sys.Fs.write("$ok_root/package.laxi", std.bytes.of_str("Package { name: \"demo\" }\n"))?
+        std.sys.Fs.write("$ok_root/src/foo.\u{1FA78}", std.bytes.of_str("namespace demo\npub fn f() -> u64 { 1 }\n"))?
+        std.sys.Fs.write("$ok_root/src/foo_tests.\u{1FA78}", std.bytes.of_str("namespace demo\ntest \"t\" { assert f() == 1 }\n"))?
+        std.sys.Fs.write("$ok_root/src/workspace.\u{1FA78}", std.bytes.of_str("namespace demo\npub fn w() -> u64 { 2 }\n"))?
+        let disk = laxi.drive_core.system_disk()
+        let prog = laxi.drive_core.pkg_discover_tool(mut disk, ok_root, [])?
+        let paths: Vec<str> = [f.path.clone() for f in prog.program.files]
+        assert paths.contains("src/foo.\u{1FA78}")
+        assert paths.contains("src/foo_tests.\u{1FA78}")
+        assert paths.contains("src/workspace.\u{1FA78}")
+        for f in prog.program.files {
+            if f.path == "src/foo_tests.\u{1FA78}" { assert f.is_test }
+            else { assert !f.is_test }
+        }
+
+        // 2. Stem collision: foo.laxi + foo.\u{1FA78}.
+        std.sys.Fs.write("$ok_root/src/foo.laxi", std.bytes.of_str("namespace demo\npub fn g() -> u64 { 3 }\n"))?
+        let dup_err = ext_test_discover_err(ok_root)?
+        assert dup_err.contains("duplicate source file: both 'src/foo.laxi' and 'src/foo.\u{1FA78}' exist; keep one")
+        std.sys.Fs.remove("$ok_root/src/foo.laxi")?
+
+        // 3. Test-file stem collision: foo_tests.laxi + foo_tests.\u{1FA78}.
+        std.sys.Fs.write("$ok_root/src/foo_tests.laxi", std.bytes.of_str("namespace demo\ntest \"u\" { assert true }\n"))?
+        let tdup_err = ext_test_discover_err(ok_root)?
+        assert tdup_err.contains("duplicate source file: both 'src/foo_tests.laxi' and 'src/foo_tests.\u{1FA78}' exist; keep one")
+        std.sys.Fs.remove("$ok_root/src/foo_tests.laxi")?
+
+        // 4. Nested package.\u{1FA78} and nested Workspace { ... } workspace.\u{1FA78} fail loudly.
+        std.sys.Fs.make_dir_all("$ok_root/src/sub")?
+        std.sys.Fs.write("$ok_root/src/sub/package.\u{1FA78}", std.bytes.of_str("Package { name: \"sub\" }\n"))?
+        assert ext_test_discover_err(ok_root)?.contains("rename to package.laxi")
+        std.sys.Fs.remove("$ok_root/src/sub/package.\u{1FA78}")?
+        std.sys.Fs.write("$ok_root/src/sub/workspace.\u{1FA78}", std.bytes.of_str("Workspace { members: [] }\n"))?
+        assert ext_test_discover_err(ok_root)?.contains("rename to workspace.laxi")
+        std.sys.Fs.remove("$ok_root/src/sub/workspace.\u{1FA78}")?
+
+        // 5. Root containing only package.\u{1FA78} or workspace.\u{1FA78} reports Malformed.
+        let pm_only = "$dir/pm-only"
+        std.sys.Fs.make_dir_all(pm_only)?
+        std.sys.Fs.write("$pm_only/package.\u{1FA78}", std.bytes.of_str("Package { name: \"x\" }\n"))?
+        assert ext_test_discover_err(pm_only)?.contains("rename to package.laxi")
+
+        let ws_only = "$dir/ws-only"
+        std.sys.Fs.make_dir_all(ws_only)?
+        std.sys.Fs.write("$ws_only/workspace.\u{1FA78}", std.bytes.of_str("Workspace { members: [] }\n"))?
+        assert ext_test_discover_err(ws_only)?.contains("rename to workspace.laxi")
+
+        // 6. Root package.laxi (src: "src") alongside package.\u{1FA78} also fails loudly.
+        let both_mf = "$dir/both-mf"
+        std.sys.Fs.make_dir_all("$both_mf/src")?
+        std.sys.Fs.write("$both_mf/package.laxi", std.bytes.of_str("Package { name: \"x\", src: \"src\" }\n"))?
+        std.sys.Fs.write("$both_mf/package.\u{1FA78}", std.bytes.of_str("Package { name: \"x\" }\n"))?
+        std.sys.Fs.write("$both_mf/src/a.laxi", std.bytes.of_str("namespace x\n"))?
+        assert ext_test_discover_err(both_mf)?.contains("rename to package.laxi")
+
+        // 7. laxi new refuses existing alias manifests and entry files without writing scaffolds.
+        let new_cases = [
+            ("bin-pm", "package.\u{1FA78}", laxi.drive.NewKind.Bin),
+            ("bin-ws", "workspace.\u{1FA78}", laxi.drive.NewKind.Bin),
+            ("bin-main", "main.\u{1FA78}", laxi.drive.NewKind.Bin),
+            ("lib-lib", "lib.\u{1FA78}", laxi.drive.NewKind.Lib),
+            ("ws-pm", "package.\u{1FA78}", laxi.drive.NewKind.Workspace),
+            ("ws-ws", "workspace.\u{1FA78}", laxi.drive.NewKind.Workspace),
+        ]
+        for (tag, leaf, kind) in new_cases {
+            let nd = "$dir/new-$tag"
+            std.sys.Fs.make_dir_all(nd)?
+            std.sys.Fs.write("$nd/$leaf", std.bytes.of_str("x\n"))?
+            let res = laxi.drive.exec_new(nd, .None, kind, .Compact)
+            assert res.code != 0u8
+            assert res.text.contains("refusing to overwrite")
+            assert (try std.sys.Fs.stat("$nd/package.laxi")) is .Err(_)
+            assert (try std.sys.Fs.stat("$nd/workspace.laxi")) is .Err(_)
+        }
+    }
+}

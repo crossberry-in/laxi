@@ -1,0 +1,128 @@
+namespace laxi.cfg
+
+/// Reuse numeric coordinates across arenas; their destinations must be independent.
+priv fn remap_fixture(bb: u64, place: u64, site: u64, t: u64, l: u64, closure: u64, ty: u64, ev: u64) -> Vec<Op> {
+    let dst: TempId = laxi.Ordinal.of(t)
+    let s: UseId = laxi.Ordinal.of(site)
+    let b: BlockId = laxi.Ordinal.of(bb)
+    let local: laxi.LocalId = laxi.Ordinal.of(l)
+    let args: Vec<Arg> = [.Site(s), .Temp(dst)]
+    let types: Vec<laxi.TyId> = [laxi.Ordinal.of(ty)]
+    [
+        Op.Read { dst, site: s },
+        Op.Fill { dst: laxi.Ordinal.of(place), src: dst },
+        Op.Bind { local, site: s },
+        Op.Make { dst, shape: .Enum(12), parts: [dst, dst] },
+        Op.Call { dst, callee: .Local(l.to_u32()), args: args.clone(), type_args: types.clone(),
+            evidence: [laxi.Ordinal.of(ev)], conventions: [.Move, .Mut] },
+        Op.Intrinsic { dst, row: .StrLen, args: args.clone(), type_args: types },
+        Op.Pure { dst, scalar: .Const(.Local(l.to_u32())), args, traps: true },
+        Op.Closure { dst, closure: laxi.Ordinal.of(closure), captures: [s, s] },
+        Op.Assert { cond: dst }, Op.Enter { arena: b }, Op.Leave { arena: b },
+        Op.ScopeEnd { locals: [local, local] }, Op.SpliceMut { site: s }
+    ]
+}
+
+test "IdMap moves only block, place and site references, including nested operands" {
+    let m = IdMap {
+        blocks: [.Some(laxi.Ordinal.of(1))], places: [.Some(laxi.Ordinal.of(2))],
+        uses: [.Some(laxi.Ordinal.of(3))], ops: [.Some(laxi.Ordinal.of(4))]
+    }
+    let src = remap_fixture(0,0,0,0,0,0,0,0)
+    let expected = remap_fixture(1,2,3,0,0,0,0,0)
+    let r = m.renames()
+    for i in 0..src.len() { assert MapIds.map_ids(src[i], r)? == expected[i] }
+    let outside = remap_fixture(0,9,8,7,6,5,4,3)
+    let kept = remap_fixture(1,9,8,7,6,5,4,3)
+    for i in 0..outside.len() { assert MapIds.map_ids(outside[i], r)? == kept[i] }
+    m.uses[0] = .None
+    let dropped = m.renames()
+    let bad_site = try { let _ = MapIds.map_ids(src[0], dropped)?; false } catch { laxi.Unsupported { .. } => true }
+    let bad_block = try { let _ = MapIds.map_ids(Op.Leave { arena: laxi.Ordinal.of(1) }, dropped)?; false } catch { laxi.Unsupported { .. } => true }
+    assert bad_site && bad_block
+}
+
+test "MapIds renames branch targets and temp payloads without changing tags or failure rows" {
+    let m = Renames {
+        blocks: .Shift { from: 0, delta: 3 }, temps: .Shift { from: 0, delta: 9 },
+        sites: .Same, places: .Same, locals: .Same, closures: .Same,
+        types: .Same, evidence: .Same, ops: .Same, scopes: .MapAll, callees: .Keep,
+    }
+    let src = Term.Switch { on: laxi.Ordinal.of(0), arms: [Arm { tag: 27, to: laxi.Ordinal.of(1) }], default: .Some(laxi.Ordinal.of(2)) }
+    let want = Term.Switch { on: laxi.Ordinal.of(9), arms: [Arm { tag: 27, to: laxi.Ordinal.of(4) }], default: .Some(laxi.Ordinal.of(5)) }
+    assert MapIds.map_ids(src, m)? == want
+    let edge = Catch { row: laxi.Ordinal.of(2), def: laxi.SlotPath { slots: [7u16] }, to: laxi.Ordinal.of(1), error: laxi.Ordinal.of(0) }
+    let fallible = Term.Fallible { ok: laxi.Ordinal.of(2), failures: [edge] }
+    let moved = MapIds.map_ids(fallible, m)?
+    assert moved == Term.Fallible { ok: laxi.Ordinal.of(5), failures: [Catch { row: laxi.Ordinal.of(2), def: laxi.SlotPath { slots: [7u16] }, to: laxi.Ordinal.of(4), error: laxi.Ordinal.of(9) }] }
+    let ret = Term.Nonlocal { kind: NonlocalKind.Return, value: .Some(laxi.Ordinal.of(0)) }
+    assert MapIds.map_ids(ret, m)? == Term.Nonlocal { kind: NonlocalKind.Return, value: .Some(laxi.Ordinal.of(9)) }
+    let dropped = IdMap { blocks: [.None, .None, .Some(laxi.Ordinal.of(0))] }
+    assert try { let _ = MapIds.map_ids(fallible, dropped.renames())?; false } catch { laxi.Unsupported { .. } => true }
+}
+
+test "MapIds routes every arena independently and obeys ScopePolicy" {
+    let blocks: Vec<BlockId> = [laxi.Ordinal.of(1)]
+    let places: Vec<PlaceId> = [laxi.Ordinal.of(2)]
+    let sites: Vec<UseId> = [laxi.Ordinal.of(3)]
+    let temps: Vec<TempId> = [laxi.Ordinal.of(4)]
+    let locals: Vec<laxi.LocalId> = [laxi.Ordinal.of(5)]
+    let closures: Vec<laxi.ClosureId> = [laxi.Ordinal.of(6)]
+    let types: Vec<laxi.TyId> = [laxi.Ordinal.of(7)]
+    let evidence: Vec<laxi.EvidenceId> = [laxi.Ordinal.of(8)]
+    let ops: Vec<OpId> = [laxi.Ordinal.of(9)]
+    let m = Renames {
+        blocks: .Dense(blocks.view_of()), places: .Dense(places.view_of()), sites: .Dense(sites.view_of()),
+        temps: .Dense(temps.view_of()), locals: .Dense(locals.view_of()), closures: .Dense(closures.view_of()),
+        types: .Dense(types.view_of()), evidence: .Dense(evidence.view_of()), ops: .Dense(ops.view_of()),
+        scopes: .MapAll, callees: .Keep
+    }
+    let src = remap_fixture(0,0,0,0,0,0,0,0)
+    let want = remap_fixture(1,2,3,4,5,6,7,8)
+    assert MapIds.map_ids(src, m)? == want
+    assert MapIds.map_ids(laxi.Ordinal.of<OpId>(0), m)? == laxi.Ordinal.of<OpId>(9)
+    let target = laxi.Callee.Op { slot: 2, op: 0 }
+    assert MapIds.map_ids(target, m)? == target
+    let bad = try { let _ = MapIds.map_ids(laxi.Ordinal.of<laxi.LocalId>(1), m)?; false } catch { laxi.Unsupported { .. } => true }
+    assert bad
+    // ScopePolicy.DropMissing drops unmapped locals in ScopeEnd while Bind still refuses them.
+    let sparse_locals: Vec<Option<laxi.LocalId>> = [.Some(laxi.Ordinal.of(5)), .None]
+    let drop_m = Renames {
+        blocks: .Same, places: .Same, sites: .Dense(sites.view_of()),
+        temps: .Same, locals: .Required(sparse_locals.view_of()), closures: .Same,
+        types: .Same, evidence: .Same, ops: .Same, scopes: .DropMissing, callees: .NoSelfRef
+    }
+    let ended = Op.ScopeEnd { locals: [laxi.Ordinal.of(0), laxi.Ordinal.of(1), laxi.Ordinal.of(9)] }
+    assert MapIds.map_ids(ended, drop_m)? == Op.ScopeEnd { locals: [laxi.Ordinal.of(5)] }
+    let bad_bind = try { let _ = MapIds.map_ids(Op.Bind { local: laxi.Ordinal.of(1), site: laxi.Ordinal.of(0) }, drop_m)?; false } catch { laxi.Unsupported { .. } => true }
+    assert bad_bind
+    let bad_self = try { let _ = MapIds.map_ids(laxi.Callee.SelfRef, drop_m)?; false } catch { laxi.Unsupported { .. } => true }
+    assert bad_self
+    let shift_m = Renames { locals: .Shift { from: 1, delta: 2 }, scopes: .MapAll, callees: .Keep, blocks: .Same, places: .Same, sites: .Same, temps: .Same, closures: .Same, types: .Same, evidence: .Same, ops: .Same }
+    assert MapIds.map_ids(Op.ScopeEnd { locals: [laxi.Ordinal.of(0), laxi.Ordinal.of(1), laxi.Ordinal.of(4)] }, shift_m)? == Op.ScopeEnd { locals: [laxi.Ordinal.of(0), laxi.Ordinal.of(3), laxi.Ordinal.of(6)] }
+}
+
+test "Patch moves only the ids its rows name, Prefix the ids its rows cover, Untouched no callee" {
+    let rows: Vec<Option<TempId>> = [Option<TempId>.None, Option.Some(laxi.Ordinal.of(7))]
+    let patch = Renames {
+        blocks: .Same, places: .Same, sites: .Same, temps: .Patch(rows.view_of()), locals: .Same,
+        closures: .Same, types: .Same, evidence: .Same, ops: .Same, scopes: .MapAll, callees: .Untouched
+    }
+    assert MapIds.map_ids(laxi.Ordinal.of<TempId>(1), patch)? == laxi.Ordinal.of<TempId>(7)
+    assert MapIds.map_ids(laxi.Ordinal.of<TempId>(0), patch)? == laxi.Ordinal.of<TempId>(0)
+    assert MapIds.map_ids(laxi.Ordinal.of<TempId>(5), patch)? == laxi.Ordinal.of<TempId>(5)
+    assert MapIds.map_ids(Op.Make { dst: laxi.Ordinal.of(1), shape: .Tuple, parts: [laxi.Ordinal.of(0), laxi.Ordinal.of(1)] }, patch)?
+        == Op.Make { dst: laxi.Ordinal.of(7), shape: .Tuple, parts: [laxi.Ordinal.of(0), laxi.Ordinal.of(7)] }
+    let first: Vec<laxi.LocalId> = [laxi.Ordinal.of(3)]
+    let prefix = Renames {
+        blocks: .Same, places: .Same, sites: .Same, temps: .Same, locals: .Prefix(first.view_of()),
+        closures: .Same, types: .Same, evidence: .Same, ops: .Same, scopes: .MapAll, callees: .Keep
+    }
+    assert MapIds.map_ids(Op.ScopeEnd { locals: [laxi.Ordinal.of(0), laxi.Ordinal.of(4)] }, prefix)? == Op.ScopeEnd { locals: [laxi.Ordinal.of(3), laxi.Ordinal.of(4)] }
+    assert MapIds.map_ids(laxi.Callee.Local { local: 0 }, prefix)? == laxi.Callee.Local { local: 3 }
+    assert MapIds.map_ids(laxi.Callee.SelfRef, prefix)? == laxi.Callee.SelfRef
+    let untouched = prefix
+    untouched.callees = .Untouched
+    assert MapIds.map_ids(laxi.Callee.Local { local: 0 }, untouched)? == laxi.Callee.Local { local: 0 }
+    assert MapIds.map_ids(Op.Bind { local: laxi.Ordinal.of(0), site: laxi.Ordinal.of(2) }, untouched)? == Op.Bind { local: laxi.Ordinal.of(3), site: laxi.Ordinal.of(2) }
+}

@@ -1,0 +1,12 @@
+/// `bench-wasm-laxi`: six zero-`unsafe`, mark-bound-checked wasm32 kernels for the Laxi-vs-Rust
+/// `wasm32-unknown-unknown` duel (`bench/wasm/run.mjs`). Freestanding: no host imports, no
+/// capabilities, no FFI symbols beyond its own exports.
+Package {
+    name: "bench-wasm-laxi"
+    src: "."
+    entry: "bench.wasm.root"
+    deps: [Dep { name: "csv", caps: [] }, Dep { name: "regex", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["b_bench_*"] }
+}

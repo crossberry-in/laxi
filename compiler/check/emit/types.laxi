@@ -1,0 +1,343 @@
+namespace laxi.check;
+
+/// Whether `a` and `b` of one table are one type as written (`laxi.ViewRule.Exact`).
+/// Delegates to `ty_same_exact` in non-strict mode (using `infer_same_nominal`), allocating no
+/// visited-pair set during the first `TY_SAME_INLINE_STEPS` expansions.
+priv fn emit_same_ty(types: laxi.Types, env: laxi.Sigs, a: laxi.TyId, b: laxi.TyId) -> bool {
+    ty_same_exact(env, types, a, b, false) is TySameRes.Same
+}
+
+pub fn CfgBuilder.project(mut b: CfgBuilder, place: laxi.cfg.PlaceId, move step: laxi.cfg.Step, ty: laxi.TyId) -> laxi.cfg.PlaceId {
+    let base = place
+    if b.g.types.nodes[laxi.Ordinal.index(b.g.place_view(base).ty)] is laxi.TyNode.View { elem } {
+        base = b.step(base, laxi.cfg.Step.Deref, elem)
+    }
+    b.step(base, step, ty)
+}
+pub fn emit_written(access: laxi.Binder, copy: bool) -> laxi.cfg.Use {
+    if copy { laxi.cfg.Use.Copy } else { match access { laxi.Binder.View => laxi.cfg.Use.Value, laxi.Binder.Mut => laxi.cfg.Use.Mut, laxi.Binder.Move => laxi.cfg.Use.Move } }
+}
+pub fn CfgBuilder.pure(mut b: CfgBuilder, ty: laxi.TyId, move scalar: laxi.cfg.Scalar, move args: Vec<laxi.cfg.Arg>) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    let operand = if args.len() == 0 { ty } else { match args[0] {
+        laxi.cfg.Arg.Temp { temp } => b.g.temp_ty(temp)
+        laxi.cfg.Arg.Site { site } => b.g.place_view(b.uses[laxi.Ordinal.index(site)].place).ty
+    } }
+    let traps = laxi.cfg.pure_traps(b.g.types, b.g.header.overflow, scalar, operand, ty)
+    let dst = b.temp(ty)
+    let _ = b.emit(laxi.cfg.Op.Pure { dst, scalar, args, traps })?
+    dst
+}
+/// An intrinsic of `row` at `type_args` (size_of, align_of and the atomics read theirs). A buf_get
+/// of a place also names its element as a place, so ownership can take that one element.
+pub fn CfgBuilder.intrinsic(
+    mut b: CfgBuilder, ty: laxi.TyId, row: laxi.intrinsics.IntrinsicId,
+    move args: Vec<laxi.cfg.Arg>, move type_args: Vec<laxi.TyId>,
+    closure: Option<laxi.ClosureId> = .None,
+) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    let dst = b.temp(ty)
+    let sites = [site for arg in args if arg is laxi.cfg.Arg.Site { site }]
+    if row is laxi.intrinsics.IntrinsicId.BufGet && args.len() == 2 && args[0] is laxi.cfg.Arg.Site { site } && args[1] is laxi.cfg.Arg.Temp { temp: at } {
+        let _ = b.project(b.uses[laxi.Ordinal.index(site)].place, laxi.cfg.Step.Element { at }, ty)
+    }
+    let _ = b.activate(laxi.cfg.Op.Intrinsic { dst, row, args, type_args, closure }, sites)?
+    dst
+}
+/// Spill a non-place temp into a frame view local and lend a tracked `Arg.Site` view of it.
+pub fn CfgBuilder.spill_lend(mut b: CfgBuilder, temp: laxi.cfg.TempId, got: laxi.TyId, want: laxi.TyId) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    let local = b.add_local(laxi.cfg.CfgLocal { ty: got, binder: laxi.Binder.View })
+    let dst = b.local(local)?
+    let _ = b.emit(laxi.cfg.Op.Fill { dst, src: temp })?
+    let held = b.local(local)?
+    let site = b.next_use(held, laxi.cfg.Use.View)
+    b.intrinsic(want, laxi.intrinsics.IntrinsicId.Lend, [laxi.cfg.Arg.Site { site }], [])?
+}
+/// How many leading `view` layers separate `got` from `want` (`>= 1`), or `None` when `got` is
+/// not a view, either chain is cyclic or out of bounds, `got` is not strictly deeper than `want`,
+/// or their peeled bases differ under `emit_same_ty`. Reuses `ty_peel_views` so peeling matches
+/// `ty_same` (`ViewRule.Collapse`) and `view_of`.
+priv fn emit_peel_views_to(types: laxi.Types, env: laxi.Sigs, got: laxi.TyId, want: laxi.TyId) -> Option<u64> {
+    let gi = laxi.Ordinal.index(got)
+    if gi >= types.nodes.len() || !(types.nodes[gi] is .View { .. }) { return .None }
+    try {
+        match (ty_peel_views(types, got, .Whole)?, ty_peel_views(types, want, .Whole)?) {
+            (.Some((pg, dg)), .Some((pw, dw))) if dg > dw && emit_same_ty(types, env, pg, pw) => .Some(dg - dw)
+            _ => .None
+        }
+    } catch {
+        laxi.Unsupported { .. } => .None
+    }
+}
+
+/// Whether the subject's own rigid parameter `index` carries a marker bound implying `std.Copy`.
+priv fn unview_param_copy(sigs: laxi.Sigs, own: Option<laxi.Sig>, index: u32) -> bool {
+    let Option.Some(sig) = own else { return false }
+    if index.to_u64() >= sig.generics.len() { return false }
+    for b in sig.generics[index.to_u64()].bounds {
+        if b.args.len() != 0 || b.target.forwarded { continue }
+        let m_opt: Option<laxi.MarkerTrait> = if b.target.slots.len() == 0 {
+            laxi.marker_trait_sig(sig)
+        } else if laxi.row_at(sigs, b.target) is Option.Some(r) {
+            laxi.marker_trait_sig(sigs.sig_view(r.to_u64()))
+        } else { Option.None }
+        if m_opt is Option.Some(m) && m.implies(laxi.MarkerTrait.Copy) { break true }
+    } else { false }
+}
+
+/// Build `TypeGrants` for `unview_allowed`: `std.Copy` implies `std.Clone`, and
+/// `TypeQuery.copy_facts` gates `implicit_copy` on `copyable` (`TypeQ.Copy` reads `clone_params`).
+priv fn unview_grants(sigs: laxi.Sigs, own: Option<laxi.Sig>) -> laxi.own.TypeGrants {
+    let n = match own { .Some(sig) => sig.generics.len(), .None => 0 }
+    if n == 0 {
+        return laxi.own.TypeGrants { def_hash: laxi.zero_hash(), copy_params: [], clone_params: [], linear_params: [] }
+    }
+    let copy_params: Vec<bool> = [unview_param_copy(sigs, own, k.to_u32()) for k in 0..n]
+    let clone_params: Vec<bool> = [copy_params[k] for k in 0..n]
+    laxi.own.TypeGrants { def_hash: laxi.zero_hash(), copy_params, clone_params, linear_params: [] }
+}
+
+/// Whether a `view ... want` value may implicitly collapse to `want` without `.to_owned()`:
+/// free and safe only for `str` (a `cap == 0` slice), another `view` (copying a borrow), and
+/// bitwise `copy` (`Bits`) types. Single source of truth shared by `view_unview_allowed`
+/// (`stage/body.laxi`) and `CfgBuilder.coerce_temp` (`emit/types.laxi`). Detaches `want` into a
+/// fresh `TypeQuery` per non-leaf call so `TypeMemo` sizes its body table by the reachable subtree
+/// (not the whole arena) and `ty_cut_back` cannot leave stale `TyId` entries; empty self-slot
+/// nominals fail closed to `false` because `TypeTable.Body` has no `own` row.
+priv fn unview_allowed(types: laxi.Types, sigs: laxi.Sigs, own: Option<laxi.Sig>, want: laxi.TyId) -> bool {
+    let i = laxi.Ordinal.index(want)
+    if i >= types.nodes.len() { return false }
+    match types.nodes[i] {
+        .Str | .View | .Int | .Float | .Bool | .Unit | .Never | .Fn | .Slice => return true
+        .Buf | .Mut | .Closure | .Infer => return false
+        .Param { index } => return unview_param_copy(sigs, own, index)
+        .Array | .Simd | .Tuple | .Named | .Variant => ()
+    }
+    let grants = unview_grants(sigs, own)
+    let one = laxi.detach_ty(types, want)
+    let q = laxi.own.TypeQuery.new()
+    match laxi.own.TypeQuery.copy_facts(mut q, grants, one.types, sigs, one.root) {
+        .Some(f) => f.implicit_copy
+        .None => false
+    }
+}
+
+/// Read `temp` through its `depth` `view` layers as a `want`; the caller has checked the unview is allowed.
+priv fn emit_peel_view_temp(mut b: CfgBuilder, temp: laxi.cfg.TempId, depth: u64, want: laxi.TyId) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    let want_at = laxi.Ordinal.index(want)
+    if want_at >= b.g.types.nodes.len() { fail emit_malformed() }
+    let is_str = b.g.types.nodes[want_at] is laxi.TyNode.Str
+    let cur = temp
+    for step in 0..depth {
+        let cur_ty = b.g.temp_ty(cur)
+        let cur_at = laxi.Ordinal.index(cur_ty)
+        if cur_at >= b.g.types.nodes.len() { fail emit_malformed() }
+        let laxi.TyNode.View { elem } = b.g.types.nodes[cur_at] else { fail emit_malformed() }
+        let target = if step + 1 == depth { want } else { elem }
+        if step + 1 == depth && is_str {
+            cur = b.intrinsic(target, laxi.intrinsics.IntrinsicId.StrFromUtf8Unchecked, [laxi.cfg.Arg.Temp { temp: cur }], [])?
+        } else {
+            let base = b.root(laxi.cfg.Root.Temp { temp: cur }, cur_ty)
+            let place = b.step(base, laxi.cfg.Step.Deref, target)
+            cur = b.read(place, laxi.cfg.Use.Copy)?
+        }
+    }
+    cur
+}
+
+pub fn CfgBuilder.coerce_temp(mut b: CfgBuilder, env: laxi.Sigs, temp: laxi.cfg.TempId, want: laxi.TyId) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    let got = b.g.temp_ty(temp)
+    if emit_same_ty(b.g.types, env, got, want) || b.g.types.nodes[laxi.Ordinal.index(got)] is laxi.TyNode.Never { return temp }
+    if emit_peel_views_to(b.g.types, env, got, want) is Option.Some(depth) {
+        if !unview_allowed(b.g.types, env, b.own, want) { fail emit_malformed() }
+        return emit_peel_view_temp(mut b, temp, depth, want)?
+    }
+    emit_lend_temp(mut b, env, temp, got, want)?
+}
+
+/// After exact reads and dereferences, a view can only come from lending its element once.
+priv fn emit_lend_temp(mut b: CfgBuilder, env: laxi.Sigs, temp: laxi.cfg.TempId, got: laxi.TyId, want: laxi.TyId) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    let i = laxi.Ordinal.index(want)
+    if i >= b.g.types.nodes.len() { fail emit_malformed() }
+    let laxi.TyNode.View { elem } = b.g.types.nodes[i] else { return temp }
+    if ty_is_never(b.g.types, got) { return temp }
+    if !emit_same_ty(b.g.types, env, got, elem) { fail emit_malformed() }
+    b.spill_lend(temp, got, want)?
+}
+pub fn CfgBuilder.materialize(mut b: CfgBuilder, env: laxi.Sigs, value: ExprVal, want: laxi.TyId) -> laxi.cfg.TempId fails { laxi.Unsupported } {
+    match value {
+        ExprVal.Temp { temp } => b.coerce_temp(env, temp, want)?
+        ExprVal.Dead => fail emit_malformed()
+    }
+}
+pub fn CfgBuilder.reserve(mut b: CfgBuilder, place: laxi.cfg.PlaceId, how: laxi.cfg.Use, eager: bool) -> laxi.cfg.Arg fails { laxi.Unsupported } {
+    let site = b.next_use(place, how)
+    if eager {
+        let ty = b.g.place_view(place).ty
+        let dst = b.temp(ty)
+        let _ = b.emit(laxi.cfg.Op.Read { dst, site })?
+    }
+    laxi.cfg.Arg.Site { site }
+}
+/// Acquisition remains on the Read; only sites not yet acquired are attached to activation.
+pub fn CfgBuilder.activate(mut b: CfgBuilder, move op: laxi.cfg.Op, sites: Vec<laxi.cfg.UseId>) -> laxi.cfg.OpId fails { laxi.Unsupported } {
+    let id = b.emit(move op)?
+    for site in sites {
+        let ui = laxi.Ordinal.index(site)
+        let acquired = laxi.Ordinal.index(b.uses[ui].op) < laxi.Ordinal.index(id) &&
+            b.g.op_view(b.uses[ui].op) is laxi.cfg.Op.Read { site: read_site } && read_site == site
+        if !acquired { b.uses[ui].op = id }
+    }
+    id
+}
+pub fn CfgBuilder.reservation_exit(mut b: CfgBuilder, bb: laxi.cfg.BlockId, site: laxi.cfg.UseId) fails { laxi.Unsupported } {
+    if !(b.blocks[laxi.Ordinal.index(bb)].term is laxi.cfg.Term.Goto) { fail emit_malformed() }
+    let ty = b.g.place_view(b.uses[laxi.Ordinal.index(site)].place).ty
+    let dst = b.temp(ty)
+    let _ = b.op_before_restore(bb, b.span, laxi.cfg.Op.Read { dst, site })?
+}
+
+priv fn emit_ty_at(map: Vec<laxi.TyId>, t: laxi.TyId) -> laxi.TyId { if laxi.Ordinal.index(t) < map.len() { map[laxi.Ordinal.index(t)] } else { t } }
+/// A type node with every type it names moved through `map`.
+priv fn emit_retype_node(map: Vec<laxi.TyId>, move node: laxi.TyNode) -> laxi.TyNode {
+    match move node {
+        laxi.TyNode.Named { slot, args } => {
+            for arg in mut args { arg = emit_ty_at(map, arg) }
+            laxi.TyNode.Named { slot, args }
+        }
+        laxi.TyNode.Slice { elem } => laxi.TyNode.Slice { elem: emit_ty_at(map, elem) }
+        laxi.TyNode.Array { len, elem } => laxi.TyNode.Array { len, elem: emit_ty_at(map, elem) }
+        laxi.TyNode.Tuple { items } => {
+            for item in mut items { item = emit_ty_at(map, item) }
+            laxi.TyNode.Tuple { items }
+        }
+        laxi.TyNode.Simd { lane, width } => laxi.TyNode.Simd { lane: emit_ty_at(map, lane), width }
+        laxi.TyNode.Buf { elem } => laxi.TyNode.Buf { elem: emit_ty_at(map, elem) }
+        laxi.TyNode.Fn { params, ret } => {
+            for param in mut params { param.ty = emit_ty_at(map, param.ty) }
+            laxi.TyNode.Fn { params, ret: emit_ty_at(map, ret) }
+        }
+        laxi.TyNode.Closure { params, ret, forwards_fails } => {
+            for param in mut params { param.ty = emit_ty_at(map, param.ty) }
+            laxi.TyNode.Closure { params, ret: emit_ty_at(map, ret), forwards_fails }
+        }
+        laxi.TyNode.View { elem } => laxi.TyNode.View { elem: emit_ty_at(map, elem) }
+        laxi.TyNode.Mut { elem } => laxi.TyNode.Mut { elem: emit_ty_at(map, elem) }
+        other => other
+    }
+}
+priv fn emit_node_has_open(node: laxi.TyNode, limit: u64, is_open: Vec<bool>) -> bool {
+    if node is laxi.TyNode.Infer { return true }
+    let cj: u64 = 0
+    while laxi.ty_child_at(node, cj) is .Some(c) {
+        let k = laxi.Ordinal.index(c)
+        if k < limit && is_open[k] { return true }
+        cj += 1
+    }
+    false
+}
+/// `g`'s table without its open types (`open`, then any node over one): each closed type keeps
+/// its order, a settled variable reads as its answer (`answer`, by old id), and an open type
+/// nothing settled is dropped (a reference to it no longer validates). Closure bodies share the
+/// table they were finished with, so each takes the same one.
+priv fn emit_drop_open(mut g: laxi.cfg.Cfg, open: Vec<bool>, answer: Vec<Option<laxi.TyId>>) {
+    let old_nodes = std.mem.take(mut g.types.nodes)
+    let n = old_nodes.len()
+    let lost: laxi.TyId = laxi.Ordinal.of(std.u32.MAX.to_u64())
+    let map: Vec<laxi.TyId> = Vec.with_capacity(n)
+    let is_open: Vec<bool> = Vec.with_capacity(n)
+    let kept = laxi.Types { nodes: Vec.with_capacity(n) }
+    for i in 0..n {
+        let o = if i < open.len() { open[i] } else { emit_node_has_open(old_nodes[i], i, is_open) }
+        is_open.push(o)
+        if o { map.push(lost) } else {
+            map.push(laxi.Ordinal.of(kept.nodes.len()))
+            let node = std.mem.replace<laxi.TyNode>(mut old_nodes[i], laxi.TyNode.Unit)
+            kept.nodes.push(emit_retype_node(map, move node))
+        }
+    }
+    for i in 0..answer.len() {
+        if i < n && answer[i] is Option.Some(a) && laxi.Ordinal.index(a) < n && !is_open[laxi.Ordinal.index(a)] { map[i] = map[laxi.Ordinal.index(a)] }
+    }
+    emit_retype_graph_in(mut g, map)
+    emit_set_types(mut g, move kept)
+}
+
+priv fn emit_set_types(mut g: laxi.cfg.Cfg, move types: laxi.Types) {
+    if g.closures.rows.len() != 0 {
+        let crows = laxi.Column.take_rows(mut g.closures)
+        for crow in mut crows { emit_set_types(mut crow.body, types.clone()) }
+        g.closures = laxi.Column.from_rows(move crows)
+    }
+    g.types = move types
+}
+
+/// Moves the types `g` names through `map`: its return, the type arguments its evidence was
+/// chosen at, temps, locals, places, ops, and closure bodies. Type table nodes are retyped by
+/// `emit_drop_open` through `emit_retype_node`, not here.
+priv fn emit_retype_graph_in(mut g: laxi.cfg.Cfg, map: Vec<laxi.TyId>) {
+    let any_changed = for i in 0..map.len() { if laxi.Ordinal.index(map[i]) != i { break true } } else { false }
+    if !any_changed { return }
+    g.header.ret = emit_ty_at(map, g.header.ret)
+    if g.header.fork_role.payload_ty() is .Some(p) {
+        g.header.fork_role = g.header.fork_role.with_payload(emit_ty_at(map, p))
+    }
+    for i in 0..g.evidence.len() {
+        if g.evidence[i] is laxi.Evidence.Impl { args, .. } && args.len() != 0 {
+            let prev = std.mem.replace<laxi.Evidence>(mut g.evidence[i], laxi.Evidence.Bound { param: 0, bound: 0 })
+            g.evidence[i] = match move prev {
+                laxi.Evidence.Impl { slot, args: eargs, inner } => {
+                    for earg in mut eargs { earg = emit_ty_at(map, earg) }
+                    laxi.Evidence.Impl { slot, args: eargs, inner }
+                }
+                other => other
+            }
+        }
+    }
+    if g.temps.rows.len() != 0 {
+        let trows = laxi.Column.take_rows(mut g.temps)
+        for trow in mut trows { trow = emit_ty_at(map, trow) }
+        g.temps = laxi.Column.from_rows(move trows)
+    }
+    if g.locals.rows.len() != 0 {
+        let lrows = laxi.Column.take_rows(mut g.locals)
+        for lrow in mut lrows { lrow.ty = emit_ty_at(map, lrow.ty) }
+        g.locals = laxi.Column.from_rows(move lrows)
+    }
+    if g.places.rows.len() != 0 {
+        let prows = laxi.Column.take_rows(mut g.places)
+        for prow in mut prows { prow.ty = emit_ty_at(map, prow.ty) }
+        g.places = laxi.Column.from_rows(move prows)
+    }
+    if g.ops.rows.len() != 0 {
+        let orows = laxi.Column.take_rows(mut g.ops)
+        for i in 0..orows.len() {
+            let needs_op = match orows[i] {
+                laxi.cfg.Op.Call { type_args, .. } => type_args.len() != 0
+                laxi.cfg.Op.Intrinsic { type_args, .. } => type_args.len() != 0
+                _ => false
+            }
+            if needs_op {
+                let prev = std.mem.replace<laxi.cfg.Op>(mut orows[i], laxi.cfg.Op.Enter { arena: laxi.Ordinal.of(0) })
+                orows[i] = match move prev {
+                    laxi.cfg.Op.Call { dst, callee, args, type_args, evidence, conventions } => {
+                        for type_arg in mut type_args { type_arg = emit_ty_at(map, type_arg) }
+                        laxi.cfg.Op.Call { dst, callee, args, type_args, evidence, conventions }
+                    }
+                    laxi.cfg.Op.Intrinsic { dst, row, args, type_args, closure } => {
+                        for type_arg in mut type_args { type_arg = emit_ty_at(map, type_arg) }
+                        laxi.cfg.Op.Intrinsic { dst, row, args, type_args, closure }
+                    }
+                    other => other
+                }
+            }
+        }
+        g.ops = laxi.Column.from_rows(move orows)
+    }
+    if g.closures.rows.len() != 0 {
+        let crows = laxi.Column.take_rows(mut g.closures)
+        for crow in mut crows {
+            crow.ret = emit_ty_at(map, crow.ret)
+            emit_retype_graph_in(mut crow.body, map)
+        }
+        g.closures = laxi.Column.from_rows(move crows)
+    }
+}

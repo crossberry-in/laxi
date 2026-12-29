@@ -1,0 +1,17 @@
+/// Darwin mapping and single-thread preconditions. Fork, capture, deadlines
+/// and child isolation are shared between the resident test workers.
+namespace laxi.dev_arm64;
+
+const WORKER_FIRST_CLIENT_MS: i32 = laxi.dev.WORKER_FIRST_CLIENT_MS
+
+@derive(bind.Pack)
+struct WorkerBatch { image: JitImage, cases: Vec<laxi.dev.WorkerCase>, width: u64 }
+
+fn worker_idle_ms() -> i32 { laxi.dev.worker_idle_ms("LAXI_WORKER_IDLE_MS") }
+
+priv fn prepare_cases(mut arena: JitArena, batch: WorkerBatch) -> Vec<std.sys.Command> needs { std.sys.Fs } fails { laxi.dev.BackendFault } {
+    if std.os.target_os() != 1u8 { fail laxi.dev.BackendFault.Unsupported("Darwin test worker") }
+    if !laxi.dev.single_threaded() { fail laxi.dev.BackendFault.Unsupported("test worker acquired a thread") }
+    install_image(mut arena, batch.image)?
+    [laxi.dev.command(batch.image.path, c) for c in batch.cases]
+}

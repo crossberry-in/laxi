@@ -1,0 +1,284 @@
+namespace laxi.check;
+
+@derive(Copy)
+priv struct MinMaxHit {
+    cmp_op: std.meta.BinOp
+    dst: laxi.cfg.TempId
+    a: laxi.cfg.Arg
+    b: laxi.cfg.Arg
+}
+
+priv fn cfg_int_ty(types: laxi.Types, id: laxi.TyId) -> Option<(bool, u8)> {
+    let i = laxi.Ordinal.index(id)
+    if i < types.nodes.len() && types.nodes[i] is laxi.TyNode.Int { signed, bits } &&
+        (bits == 8 || bits == 16 || bits == 32 || bits == 64) {
+        Option.Some((signed, bits))
+    } else {
+        Option.None
+    }
+}
+
+priv fn cfg_is_param0(types: laxi.Types, id: laxi.TyId) -> bool {
+    let i = laxi.Ordinal.index(id)
+    i < types.nodes.len() && types.nodes[i] is laxi.TyNode.Param { index: 0 }
+}
+
+priv fn cfg_int_matches(types: laxi.Types, id: laxi.TyId, want_signed: bool, want_bits: u8) -> bool {
+    let i = laxi.Ordinal.index(id)
+    i < types.nodes.len() && types.nodes[i] is laxi.TyNode.Int { signed, bits } && signed == want_signed && bits == want_bits
+}
+
+priv fn cfg_min_max_arg_ty(g: laxi.cfg.Cfg, call_oi: laxi.cfg.OpId, arg: laxi.cfg.Arg) -> Option<laxi.TyId> {
+    match arg {
+        laxi.cfg.Arg.Temp { temp } => {
+            let ti = laxi.Ordinal.index(temp)
+            if ti < g.temps.rows.len() { Option.Some(g.temps.rows[ti]) } else { Option.None }
+        }
+        laxi.cfg.Arg.Site { site } => {
+            let ui = laxi.Ordinal.index(site)
+            if ui >= g.uses.rows.len() { return Option.None }
+            let u = g.uses.rows[ui]
+            if u.op != call_oi || u.how is laxi.cfg.Use.Mut { return Option.None }
+            let pi = laxi.Ordinal.index(u.place)
+            if pi < g.places.rows.len() { Option.Some(g.places.rows[pi].ty) } else { Option.None }
+        }
+    }
+}
+
+priv fn cfg_is_int_ord_evidence(env: Env, evs: Vec<laxi.Evidence>, ev_id: laxi.EvidenceId, signed: bool, bits: u8) -> bool {
+    let sigs = env.sigs
+    let ei = laxi.Ordinal.index(ev_id)
+    if ei >= evs.len() { return false }
+    let laxi.Evidence.Impl { slot, args, inner } = evs[ei] else { return false }
+    if args.len() != 0 || inner.len() != 0 { return false }
+    let .Some(impl_row) = laxi.row_at(sigs, slot) else { return false }
+    let iru = impl_row.to_u64()
+    if iru >= sigs.sig_count() || !provide_row_vouched(env, impl_row, .Std) { return false }
+    let impl_sig = sigs.sig_view(iru)
+    let laxi.SigNode.Impl { target, self_ty, .. } = impl_sig.node else { return false }
+    if target.slots.len() == 0 || !cfg_int_matches(impl_sig.types, self_ty, signed, bits) { return false }
+    let .Some(trait_row) = laxi.sig_walk(sigs, impl_row, target, 0) else { return false }
+    let tru = trait_row.to_u64()
+    if tru >= sigs.sig_count() || !provide_row_vouched(env, trait_row, .Std) { return false }
+    sigs.sig_view(tru).node is laxi.SigNode.Trait { origin, .. } && origin == ORD_ORIGIN
+}
+
+priv fn cfg_min_max_match(env: Env, g: laxi.cfg.Cfg, types: laxi.Types, evs: Vec<laxi.Evidence>, call_oi: laxi.cfg.OpId) -> Option<MinMaxHit> {
+    let sigs = env.sigs
+    let ci = laxi.Ordinal.index(call_oi)
+    if ci >= g.ops.rows.len() { return .None }
+    let laxi.cfg.Op.Call { dst, callee: laxi.Callee.Slot { slot }, args, type_args, evidence, conventions } = g.ops.rows[ci] else { return .None }
+    if args.len() != 2 || conventions.len() != 2 || type_args.len() != 1 || evidence.len() != 1 { return .None }
+    if !(conventions[0] is laxi.Binder.Move | laxi.Binder.View) || !(conventions[1] is laxi.Binder.Move | laxi.Binder.View) { return .None }
+    let .Some(row) = laxi.row_at(sigs, laxi.SlotPath { slots: [slot] }) else { return .None }
+    let ru = row.to_u64()
+    if ru >= sigs.names.len() || ru >= sigs.sig_count() || !provide_row_vouched(env, row, .Std) { return .None }
+    let cmp_op = if sigs.names[ru] == "std.num.min" { std.meta.BinOp.Lt }
+        else if sigs.names[ru] == "std.num.max" { std.meta.BinOp.Gt }
+        else { return .None }
+    let sig = sigs.sig_view(ru)
+    let laxi.SigNode.Fn { params, ret, needs, fails: errors, has_requires: false, budget, .. } = sig.node else { return .None }
+    if params.len() != 2 || needs.len() != 0 || errors.len() != 0 || !(budget is Option.None) || sig.generics.len() != 1 { return .None }
+    if !(params[0].binder is laxi.Binder.Move | laxi.Binder.View) || !(params[1].binder is laxi.Binder.Move | laxi.Binder.View) { return .None }
+    if !cfg_is_param0(sig.types, params[0].ty) || !cfg_is_param0(sig.types, params[1].ty) || !cfg_is_param0(sig.types, ret) { return .None }
+    let .Some((signed, bits)) = cfg_int_ty(types, type_args[0]) else { return .None }
+    if laxi.Ordinal.index(dst) >= g.temps.rows.len() || !cfg_int_matches(types, g.temp_ty(dst), signed, bits) { return .None }
+    let a = args[0]
+    let b = args[1]
+    if a is laxi.cfg.Arg.Site { site: s0 } && b is laxi.cfg.Arg.Site { site: s1 } && s0 == s1 { return .None }
+    let .Some(a_ty) = cfg_min_max_arg_ty(g, call_oi, a) else { return .None }
+    let .Some(b_ty) = cfg_min_max_arg_ty(g, call_oi, b) else { return .None }
+    if !cfg_int_matches(types, a_ty, signed, bits) || !cfg_int_matches(types, b_ty, signed, bits) { return .None }
+    if !cfg_is_int_ord_evidence(env, evs, evidence[0], signed, bits) { return .None }
+    Option.Some(MinMaxHit { cmp_op, dst, a, b })
+}
+
+priv fn cfg_has_min_max_tree(env: Env, g: laxi.cfg.Cfg, types: laxi.Types, evs: Vec<laxi.Evidence>) -> bool {
+    for oi in 0..g.ops.rows.len() {
+        if cfg_min_max_match(env, g, types, evs, laxi.Ordinal.of(oi)) is Option.Some { return true }
+    }
+    for i in 0..g.closures.rows.len() {
+        if self(env, g.closures.rows[i].body, types, evs) { return true }
+    }
+    false
+}
+
+priv fn cfg_ensure_bool_ty(mut types: laxi.Types) -> laxi.TyId {
+    for i in 0..types.nodes.len() {
+        if types.nodes[i] is laxi.TyNode.Bool { return laxi.Ordinal.of(i) }
+    }
+    let id: laxi.TyId = laxi.Ordinal.of(types.nodes.len())
+    types.nodes.push(laxi.TyNode.Bool)
+    id
+}
+
+priv fn cfg_min_max_read_arg(mut g: laxi.cfg.Cfg, arg: laxi.cfg.Arg, span: Option<u32>, mut cur_ops: Vec<laxi.cfg.OpId>) -> laxi.cfg.TempId {
+    match arg {
+        laxi.cfg.Arg.Temp { temp } => temp
+        laxi.cfg.Arg.Site { site } => {
+            let u = g.uses.rows[laxi.Ordinal.index(site)]
+            let ty = g.places.rows[laxi.Ordinal.index(u.place)].ty
+            let how = if u.how is laxi.cfg.Use.View { laxi.cfg.Use.Value } else { u.how }
+            let dst: laxi.cfg.TempId = laxi.push_id(mut g.temps, ty)
+            let read_oi: laxi.cfg.OpId = laxi.Ordinal.of(g.ops.rows.len())
+            laxi.cfg.cfg_set_row(mut g.uses, site, laxi.cfg.UseSite { place: u.place, how, op: read_oi })
+            let emitted = laxi.cfg.cfg_append_op(mut g, laxi.cfg.Op.Read { dst, site }, span)
+            assert emitted == read_oi
+            cur_ops.push(read_oi)
+            dst
+        }
+    }
+}
+
+priv fn cfg_lower_one_min_max(mut g: laxi.cfg.Cfg, call_oi: laxi.cfg.OpId, hit: MinMaxHit, bool_ty: laxi.TyId, mut cur_ops: Vec<laxi.cfg.OpId>) -> (laxi.cfg.BlockId, laxi.cfg.BlockId, laxi.cfg.BlockId, laxi.cfg.TempId) {
+    let span = g.op_span(call_oi)
+    let ta = cfg_min_max_read_arg(mut g, hit.a, span, mut cur_ops)
+    let tb = cfg_min_max_read_arg(mut g, hit.b, span, mut cur_ops)
+    let cmp_tmp: laxi.cfg.TempId = laxi.push_id(mut g.temps, bool_ty)
+    let cmp_oi = laxi.cfg.cfg_append_op(mut g, laxi.cfg.Op.Pure {
+        dst: cmp_tmp,
+        scalar: laxi.cfg.Scalar.Binary { op: hit.cmp_op },
+        args: [laxi.cfg.Arg.Temp { temp: tb }, laxi.cfg.Arg.Temp { temp: ta }],
+        traps: false,
+    }, span)
+    cur_ops.push(cmp_oi)
+    let dst_ty = g.temp_ty(hit.dst)
+    let slot_tmp: laxi.cfg.TempId = laxi.push_id(mut g.temps, dst_ty)
+    let slot_root = laxi.cfg.Root.Temp { temp: slot_tmp }
+    let slot_path: laxi.cfg.PathId = laxi.push_id(mut g.paths, laxi.cfg.Path { root: slot_root, steps: [], up: Option.None })
+    let slot_place: laxi.cfg.PlaceId = laxi.push_id(mut g.places, laxi.cfg.Place { root: slot_root, steps: [], ty: dst_ty, path: slot_path, up: Option.None })
+    let fill_then = laxi.cfg.cfg_append_op(mut g, laxi.cfg.Op.Fill { dst: slot_place, src: tb }, span)
+    let fill_else = laxi.cfg.cfg_append_op(mut g, laxi.cfg.Op.Fill { dst: slot_place, src: ta }, span)
+    let join_site: laxi.cfg.UseId = laxi.push_id(mut g.uses, laxi.cfg.UseSite { place: slot_place, how: laxi.cfg.Use.Move, op: call_oi })
+    laxi.cfg.cfg_set_row(mut g.ops, call_oi, laxi.cfg.Op.Read { dst: hit.dst, site: join_site })
+    if g.suppressed_calls.len() != 0 { g.suppressed_calls.retain(|id| id != call_oi) }
+    let join_id: laxi.cfg.BlockId = laxi.Ordinal.of(g.blocks.rows.len() + 2)
+    let then_bb: laxi.cfg.BlockId = laxi.push_id(mut g.blocks, laxi.cfg.Block {
+        ops: [fill_then],
+        term: laxi.cfg.Term.Goto { to: join_id },
+        loop_head: Option.None,
+        term_span: span,
+    })
+    let else_bb: laxi.cfg.BlockId = laxi.push_id(mut g.blocks, laxi.cfg.Block {
+        ops: [fill_else],
+        term: laxi.cfg.Term.Goto { to: join_id },
+        loop_head: Option.None,
+        term_span: span,
+    })
+    let join_bb: laxi.cfg.BlockId = laxi.push_id(mut g.blocks, laxi.cfg.Block {
+        ops: [],
+        term: laxi.cfg.Term.Unreachable,
+        loop_head: Option.None,
+    })
+    assert join_bb == join_id
+    (then_bb, else_bb, join_bb, cmp_tmp)
+}
+
+priv fn cfg_lower_min_max_body(env: Env, mut g: laxi.cfg.Cfg, mut types: laxi.Types, evs: Vec<laxi.Evidence>, mut bool_ty: Option<laxi.TyId>) -> bool {
+    let changed = false
+    let orig_blocks = g.blocks.rows.len()
+    for bi in 0..orig_blocks {
+        let n = g.blocks.rows[bi].ops.len()
+        let limit = if n != 0 && (g.blocks.rows[bi].term is laxi.cfg.Term.Fallible) { n - 1 } else { n }
+        let has_hit = for k in 0..limit {
+            if cfg_min_max_match(env, g, types, evs, g.blocks.rows[bi].ops[k]) is Option.Some { break true }
+        } else { false }
+        if !has_hit { continue }
+        let head_bb: laxi.cfg.BlockId = laxi.Ordinal.of(bi)
+        let blk = g.block(head_bb)
+        let cur_bb = head_bb
+        let cur_ops: Vec<laxi.cfg.OpId> = []
+        for k in 0..n {
+            let oi = blk.ops[k]
+            if k < limit {
+                if cfg_min_max_match(env, g, types, evs, oi) is Option.Some(hit) {
+                    let bty = match bool_ty {
+                        Option.Some(t) => t
+                        Option.None => {
+                            let t = cfg_ensure_bool_ty(mut types)
+                            bool_ty = Option.Some(t)
+                            t
+                        }
+                    }
+                    let (then_bb, else_bb, join_bb, cmp_tmp) = cfg_lower_one_min_max(mut g, oi, hit, bty, mut cur_ops)
+                    let head_blk = laxi.cfg.Block {
+                        ops: std.mem.take(mut cur_ops),
+                        term: laxi.cfg.Term.Branch { cond: cmp_tmp, yes: then_bb, no: else_bb },
+                        loop_head: if cur_bb == head_bb { blk.loop_head } else { Option.None },
+                        term_span: g.op_span(oi),
+                        params: if cur_bb == head_bb { blk.params.clone() } else { [] },
+                    }
+                    laxi.cfg.cfg_set_row(mut g.blocks, cur_bb, move head_blk)
+                    cur_bb = join_bb
+                    cur_ops.push(oi)
+                    changed = true
+                    continue
+                }
+            }
+            cur_ops.push(oi)
+        }
+        if cur_bb != head_bb {
+            let tail_blk = laxi.cfg.Block {
+                ops: cur_ops,
+                term: blk.term,
+                loop_head: Option.None,
+                term_span: blk.term_span,
+                edge_args: blk.edge_args,
+            }
+            laxi.cfg.cfg_set_row(mut g.blocks, cur_bb, move tail_blk)
+            // `UnwindChain.last` is the exit block ending in `Term.Unreachable` (moved to `cur_bb`).
+            for bci in 0..g.block_calls.len() {
+                let bc = g.block_calls[bci]
+                let leave = match bc.leave {
+                    Option.Some(c) if c.last == head_bb => Option.Some(laxi.cfg.UnwindChain { entry: c.entry, last: cur_bb })
+                    other => other
+                }
+                let fail_leave = match bc.fail_leave {
+                    Option.Some(c) if c.last == head_bb => Option.Some(laxi.cfg.UnwindChain { entry: c.entry, last: cur_bb })
+                    other => other
+                }
+                if leave != bc.leave || fail_leave != bc.fail_leave {
+                    g.block_calls[bci] = laxi.cfg.BlockCall { leave, fail_leave, ..bc }
+                }
+            }
+        }
+    }
+    changed
+}
+
+priv fn cfg_lower_min_max_tree(env: Env, mut g: laxi.cfg.Cfg, mut types: laxi.Types, evs: Vec<laxi.Evidence>, mut bool_ty: Option<laxi.TyId>) -> bool {
+    let changed = cfg_lower_min_max_body(env, mut g, mut types, evs, mut bool_ty)
+    if g.closures.rows.len() != 0 {
+        let closures = laxi.Column.take_rows(mut g.closures)
+        for cl in mut closures {
+            if self(env, mut cl.body, mut types, evs, mut bool_ty) { changed = true }
+        }
+        g.closures = laxi.Column.from_rows(move closures)
+    }
+    changed
+}
+
+priv fn cfg_sync_min_max_types(mut g: laxi.cfg.Cfg, types: laxi.Types) {
+    g.types = types.clone()
+    if g.closures.rows.len() != 0 {
+        let closures = laxi.Column.take_rows(mut g.closures)
+        for cl in mut closures { self(mut cl.body, types) }
+        g.closures = laxi.Column.from_rows(move closures)
+    }
+}
+
+/// Lower integer `std.num.min<T>` / `std.num.max<T>` calls (exact `TyNode.Int`, never floats or
+/// refined types) into inline branch diamonds (`if b < a { b } else { a }` / `b > a`) using the
+/// canonical `Root.Temp` join-slot pattern from `CfgBuilder.lower_joins`.
+priv fn lower_int_min_max_cfg(env: Env, mut g: laxi.cfg.Cfg) fails { laxi.Unsupported } {
+    if env.row_pkgs.len() == 0 || env.row_trusts.len() == 0 { return }
+    if !cfg_has_min_max_tree(env, g, g.types, g.evidence) { return }
+    let types = g.types.clone()
+    let orig_types_len = types.nodes.len()
+    let evs = g.evidence.clone()
+    let bool_ty: Option<laxi.TyId> = Option.None
+    if !cfg_lower_min_max_tree(env, mut g, mut types, evs, mut bool_ty) { return }
+    if types.nodes.len() != orig_types_len { cfg_sync_min_max_types(mut g, types) }
+    g.validate_shape()?
+    if !laxi.cfg.planned_graph(g) { fail missing(laxi.Site.Whole, laxi.Construct.Malformed) }
+}

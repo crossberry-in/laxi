@@ -1,0 +1,13 @@
+namespace laxi.print;
+
+/// `laxi.eval.RulePrinter` through the one printer.
+@derive(Copy)
+pub struct PrintedRule {}
+
+impl laxi.eval.RulePrinter for PrintedRule {
+    fn rule_source(d: laxi.Def, pres: laxi.Presentation, e: std.meta.Expr) -> Option<str> {
+        let o = Out { text: "", indent: 0, spans: Vec.filled(d.exprs.len(), laxi.TextSpan { lo: 0, hi: 0 }) }
+        try { print_expr(d, pres, e, mut o)? } catch { laxi.Unsupported { .. } => return Option<str>.None }
+        Option<str>.Some(o.text)
+    }
+}

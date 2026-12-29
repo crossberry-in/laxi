@@ -1,0 +1,38 @@
+/// EARLY PRE-ALPHA and UNAUDITED bindings. Do not treat as audited or FIPS-validated.
+/// APIs will change. Upstream OpenSSL `libcrypto` is maintained separately; these Laxi bindings
+/// and `crypto_shim.c` are unaudited.
+///
+/// `crypto.openssl`: Linux-only OpenSSL 3.0+ backend for `crypto.Crypto`
+/// (`namespace crypto.openssl`), providing `crypto.openssl.Sys` and `crypto.openssl.Live`.
+///
+/// Trust boundary: `ffi` compiles `crypto_shim.c` and links native `libcrypto`, which executes as
+/// trusted native code with host process privileges; Laxi does not sandbox foreign C code.
+/// Declares `caps: []` (all 10 `crypto.Crypto` operations are deterministic), uses zero
+/// `std.Unsafe`, and restricts `ffi.symbols` to the exact 9 `laxi_crypto_*` entry points.
+/// Downstream packages must opt in with `Dep { name: "crypto.openssl", allow_ffi: true }` (or a
+/// root `Grant`) and wire `provide { crypto.openssl.Sys, crypto.openssl.Live }` at a root.
+Package {
+    name: "crypto.openssl"
+    src: "."
+    caps: []
+    test_caps: [.Scheduler]
+    deps: [Dep { name: "crypto" }]
+    ffi: Ffi {
+        symbols: [
+            "laxi_crypto_ctx_new",
+            "laxi_crypto_ctx_free",
+            "laxi_crypto_hmac",
+            "laxi_crypto_pbkdf2_sha256",
+            "laxi_crypto_ed25519_public_key",
+            "laxi_crypto_ed25519_sign",
+            "laxi_crypto_ed25519_verify",
+            "laxi_crypto_aes_gcm_seal",
+            "laxi_crypto_aes_gcm_open",
+        ]
+        linux: Link {
+            c_sources: ["crypto_shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["crypto"]
+        }
+    }
+}

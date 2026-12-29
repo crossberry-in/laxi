@@ -1,0 +1,25 @@
+namespace laxi;
+
+test "laxi_version_strings keeps numeric PE quad when prerelease suffix is stamped" {
+    let (stamped_ver, stamped_quad) = laxi_version_strings(
+        LAXI_VERSION_MAJOR,
+        LAXI_VERSION_MINOR,
+        LAXI_VERSION_PATCH,
+        LAXI_VERSION_BUILD,
+        "-dev.20261227.1",
+    )
+    let core: str = "$LAXI_VERSION_MAJOR.$LAXI_VERSION_MINOR.$LAXI_VERSION_PATCH"
+    assert stamped_ver == "$core-dev.20261227.1"
+    assert stamped_quad == "$core.$LAXI_VERSION_BUILD"
+    assert !stamped_quad.contains("-")
+
+    let (cur_ver, cur_quad) = laxi_version_strings(
+        LAXI_VERSION_MAJOR,
+        LAXI_VERSION_MINOR,
+        LAXI_VERSION_PATCH,
+        LAXI_VERSION_BUILD,
+        LAXI_VERSION_PRERELEASE,
+    )
+    assert cur_ver == LAXI_VERSION
+    assert cur_quad == LAXI_VERSION_QUAD
+}
