@@ -167,79 +167,60 @@ cmd_build() {
   (cd "$ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
     2>&1 | tee "$LOGDIR/stage1-build.log"
   if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-    # The seed links its blood-era runtime prelude; staged objects reference the
-    # renamed laxi_* symbols. Alias each undefined laxi_* symbol to its blood_*
-    # counterpart with a tiny asm shim pulled in via the staged root manifest's
-    # ffi.c_sources (staged copy only), then rebuild once.
+    # The seed links its blood-era runtime prelude (blood_* symbols); staged
+    # std objects reference the renamed laxi_* extern symbols. Bridge those
+    # whole-literal extern symbol names to blood_* in the staged std copies
+    # only (compiler marker literals stay laxi_*), then rebuild once with a
+    # fresh --db. Evidence-driven: symbols come from the link log itself.
     local syms
     syms=$(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build.log" 2>/dev/null | awk '{print $3}' | sort -u) || syms=""
     echo "undefined symbols at first link: ${syms:-none recorded}"
-    local shim_ok=1 s
-    [ -n "$syms" ] || shim_ok=0
+    local bridge_ok=1 s
+    [ -n "$syms" ] || bridge_ok=0
     for s in $syms; do
       case "$s" in
         __laxi*|laxi_*) ;;
-        *) shim_ok=0 ;;
+        *) bridge_ok=0 ;;
       esac
     done
-    if [ "$shim_ok" -eq 1 ]; then
-      # Tail-jump stubs: .set aliases to undefined symbols are dropped by the
-      # assembler, and C forwarding would presume signatures. A jmp stub is
-      # ABI-transparent (all three symbols are extern fns).
-      local jmp
-      case "$(uname -m)" in
-        aarch64|arm64) jmp="b" ;;
-        *) jmp="jmp" ;;
-      esac
-      {
-        echo "/* verification scaffolding: forward renamed runtime symbols to the seed prelude's. */"
-        for s in $syms; do
-          case "$s" in
-            __laxi*) b="__blood${s#__laxi}" ;;
-            laxi_*) b="blood_${s#laxi_}" ;;
-          esac
-          printf 'asm(".text\\n.globl %s\\n%s:\\n %s %s\\n");\n' "$s" "$s" "$jmp" "$b"
-        done
-      } > "$ws/bridge_shim.c"
-      echo "--- bridge shim:"; cat "$ws/bridge_shim.c"
-      clang -c "$ws/bridge_shim.c" -o "$ws/bridge_shim.o" || fail_with_log shim-compile "$LOGDIR/stage1-build.log"
-      echo "DIAG shim object (driver-built):"; nm "$ws/bridge_shim.o" 2>&1 | sed 's/^/DIAG nm: /'
-      python3 - "$ws/package.blood" <<'PYEOF'
-import sys
-p = sys.argv[1]
-s = open(p).read()
-ffi = '''    ffi: Ffi {
-        symbols: ["__laxi_*", "__blood_*", "laxi_*", "blood_*"]
-        common: Link { c_sources: ["bridge_shim.c"] }
-    }
-'''
-i = s.rstrip().rfind("}")
-s = s[:i] + ffi + s[i:]
-open(p, "w").write(s)
-print("patched staged package.blood with ld_flags shim object")
-PYEOF
-      # Fresh --db: the first build's store may have frozen the manifest graph.
+    if [ "$bridge_ok" -eq 1 ]; then
+      SYMS_CSV="$(echo "$syms" | paste -sd, -)" python3 - "$ws" <<'PYEOF2' 2>&1 | tee -a "$LOGDIR/bridge-alias.log"
+import os, sys
+from pathlib import Path
+ws = Path(sys.argv[1])
+syms = os.environ["SYMS_CSV"].split(",")
+pairs = []
+for s in syms:
+    if s.startswith("__laxi"):
+        pairs.append((s, "__blood" + s[len("__laxi"):]))
+    elif s.startswith("laxi_"):
+        pairs.append((s, "blood_" + s[len("laxi_"):]))
+total = 0
+for f in sorted((ws / "std").rglob("*.blood")):
+    t = f.read_text(encoding="utf-8")
+    orig = t
+    for a, b in pairs:
+        t = t.replace('"' + a + '"', '"' + b + '"').replace('"@' + a + '"', '"@' + b + '"')
+    if t != orig:
+        n = sum(orig.count('"' + a + '"') + orig.count('"@' + a + '"') for a, _ in pairs)
+        print(f"DIAG bridged {n} literal(s) in {f.relative_to(ws)}")
+        total += n
+        f.write_text(t, encoding="utf-8")
+print(f"DIAG literal bridge: {total} replacement(s) for {pairs}")
+if total == 0:
+    sys.exit(3)
+PYEOF2
+      local brc=$?
+      if [ "$brc" -ne 0 ]; then
+        echo "DIAG literal bridge found no whole-literal extern sites (rc=$brc)"
+        fail_with_log stage1-build "$LOGDIR/stage1-build.log"
+      fi
       rm -rf -- "$RUNNER_TEMP/stage1-db-shim"
       (cd "$ws" && SOURCE_DATE_EPOCH=0 laxi build --db "$RUNNER_TEMP/stage1-db-shim" blood.drive.main -o "$RUNNER_TEMP/laxi-pr") \
         2>&1 | tee "$LOGDIR/stage1-build2.log"
       if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-        {
-          echo "DIAG shim-build diagnostics:"
-          echo "DIAG undefined symbols: $(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build2.log" | sort -u | tr '\n' ' ')"
-          if clang -c "$ws/bridge_shim.c" -o "$RUNNER_TEMP/bridge_shim2.o" 2>&1; then
-            echo "DIAG shim object symbols:"; nm "$RUNNER_TEMP/bridge_shim2.o" 2>&1 | head -n 20 | sed 's/^/DIAG nm: /'
-          else
-            echo "DIAG shim manual compile FAILED"
-          fi
-          echo "DIAG seed dir listing:"; ls "$RUNNER_TEMP/seed" 2>&1 | sed 's/^/DIAG ls: /'
-          echo "DIAG seed prelude blood_* symbols:"
-          nm "$RUNNER_TEMP"/seed/* 2>/dev/null | grep -E "blood_arg|blood_rt_run_job|__blood_rt_thread_init" | head -n 10 | sed 's/^/DIAG pre: /'
-          echo "DIAG objects mentioning bridge_shim in cache:"
-          find "$RUNNER_TEMP/pr-cache" /home/runner/.cache -iname '*bridge*' 2>/dev/null | head -n 10 | sed 's/^/DIAG find: /'
-          echo "--- bridge_shim.c:"; cat "$ws/bridge_shim.c"
-          echo "--- staged package.blood (tail):"; tail -n 15 "$ws/package.blood"
-        } >> "$LOGDIR/stage1-build2.log"
-        fail_with_log stage1-build-shim "$LOGDIR/stage1-build2.log"
+        echo "DIAG second-build undefined: $(grep -o 'undefined symbol: [^ ]*' "$LOGDIR/stage1-build2.log" | sort -u | tr '\n' ' ')" >> "$LOGDIR/stage1-build2.log"
+        fail_with_log stage1-build-litbridge "$LOGDIR/stage1-build2.log"
       fi
       cp "$LOGDIR/stage1-build2.log" "$LOGDIR/stage1-build.log"
     else
