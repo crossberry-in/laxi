@@ -217,3 +217,111 @@ See the repository's [LICENSE](LICENSE) file for the applicable license and term
   <strong>LAXI</strong><br>
   Building reliable systems through compiler engineering.
 </p>
+
+
+## CLI commands
+
+The compiler driver executable is named `laxi`. The command parser defines the following subcommands.
+
+### Help and version
+
+```bash
+laxi --help
+laxi --help-all
+laxi --version
+laxi <command> -h
+```
+
+### Project and source commands
+
+```bash
+laxi new [PATH] [--name PKG] [--lib | --workspace]
+laxi load [--stage-only] DIR
+laxi check [PATH|SYM...]
+laxi lint [--fix [--dry-run]] [--dead] [NAME|FILE...]
+laxi show [--sig | --docs | --callers | --expanded] SYM...
+laxi map [PATH|GLOB...] [--sig] [--docs] [--deps] [--hotspots] [--smells]
+laxi guide [topic|list]
+laxi rewrite --list
+```
+
+### Build and execution
+
+```bash
+laxi build [ENTRY] [-o OUT] [--dev | --release]
+laxi build [ENTRY] --target TRIPLE
+laxi build [ENTRY] --emit exe
+laxi run [ENTRY | FILE.laxi] [-- ARGS...]
+```
+
+Build options also include optimization levels (`--opt`), LTO (`--lto`), PGO (`--pgo`), symbols, sanitizers, and target selection. Check `laxi build -h` for the full version-specific syntax.
+
+### Tests and benchmarks
+
+```bash
+laxi test [TARGET...]
+laxi test --list
+laxi test --failed
+laxi test --last
+laxi test --release
+laxi test --engine vm
+laxi bench [FILE|DIR|NAME...]
+laxi bench --samples 20
+```
+
+Test options include filtering (`-k`), tags, fail-fast, sanitizers, fuzzing, replay, timeouts, and output controls. Benchmark options include sample count, warmup duration, comparison references, and saving results.
+
+### Profiling
+
+```bash
+laxi profile [ENTRY|TARGET...]
+laxi profile --sample
+laxi profile --alloc
+laxi profile --heap-live
+laxi profile --asm
+```
+
+### Packages, cache, and toolchains
+
+```bash
+laxi pkg add PACKAGE
+laxi pkg remove PACKAGE
+laxi pkg update
+laxi pkg lock
+laxi pkg fetch
+laxi pkg why PACKAGE
+laxi pkg info PACKAGE
+laxi pkg search QUERY
+
+laxi cache prune [--max-gb N] [--dry-run]
+
+laxi toolchain install VERSION
+laxi toolchain list
+laxi toolchain default VERSION
+laxi toolchain use VERSION
+
+laxi update [--check] [--offline]
+```
+
+### Language server
+
+```bash
+laxi lsp
+laxi lsp --stdio
+```
+
+### Global options
+
+The CLI supports global options including:
+
+- `--db DIR` — select the project database.
+- `--slot NAME` — select a store slot.
+- `--store-branch NAME` — select a store branch where supported.
+- `--json` or `--format=json` — request JSON output for supported commands.
+- `--color WHEN` / `--no-color` — control colored output.
+- `--frozen` — disable workspace changes where supported.
+- `--read-only-store` — open the store read-only.
+- `--self-profile` / `--self-profile-json` — report command timing.
+- `--all-errors` — request expanded diagnostics.
+
+Not every global option applies to every command. Use `laxi <command> -h` to see the accepted options for that command.
