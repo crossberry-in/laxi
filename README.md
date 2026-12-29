@@ -1,241 +1,327 @@
-<div align="center">
+# LAXI
 
-<img src="docs/assets/laxi.svg" alt="Laxi" width="320">
+### A modern systems programming language and compiler
 
-**A stupidly fast language for building anything.**
+LAXI is a systems programming language project focused on compiler correctness, ownership analysis, proof-based verification, runtime performance, and portable native execution.
 
-[GitHub](https://github.com/crossberry-in/laxi) · [Get started](#get-started) · [Guide](docs/guide/README.md) · [Examples](examples/README.md)
-
-</div>
+This repository contains the LAXI compiler, standard library, runtime, packages, developer tools, documentation, applications, and benchmarks.
 
 <p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a>
+  <strong>Compiler · Ownership · Verification · Runtime · Packages</strong>
 </p>
 
-https://github.com/user-attachments/assets/57507bdd-90f0-4909-9957-9301376fa681
+---
 
-> [!WARNING]
-> **Laxi is early pre-alpha and will change a lot, with no backward compatibility before 1.0.**
-> The ownership checker has [known gaps](.github/SECURITY.md#what-laxi-does-and-doesnt-protect). The cryptography and TLS are unaudited. **Do not use them in production.**
+## Overview
 
-Laxi is a general-purpose programming language. It compiles to native code and WebAssembly.
+LAXI is built around a structured compilation pipeline and explicit correctness checks. Its development focuses on:
 
-- **Incremental checks.** `laxi check` reuses earlier results, and `laxi test` skips tests whose results can't have changed. In Laxi's own 3.6 million lines, checking a one-line change to a compiler function took about 0.2 seconds.
-- **Easy to test.** Functions list the services they use, such as the file system or the clock, so tests can replace them. The compiler resolves service calls at compile time.
-  - **Property-based testing** runs a test with generated input and shrinks failures to small examples.
-  - **Model checking** tests a condition in every reachable state of a finite model, using the [`verify`](pkg/verify/) library.
-- **Memory safety.** Laxi checks ownership at compile time, with no garbage collector and no lifetime parameters.
-- **Structured concurrency.** Tasks can race, run in parallel or have a time limit. A scope waits for all of its tasks before it returns.
-- **Compile-time code generation.** `@derive` generates JSON, command-line and HTTP code.
-- **Batteries included.** The repository includes libraries for [native UI, SQL, HTTP and more](#batteries-included).
-- **Small WebAssembly.** Our benchmark module is [25% to 27% smaller than the Rust version](bench/wasm/README.md#size) after gzip compression.
+- Static ownership and borrowing analysis.
+- Intermediate representation (BIR) verification.
+- Control-flow and SSA validation.
+- Runtime memory management and synchronization.
+- Native code generation and ABI consistency.
+- Package and workspace management.
+- Persistent storage infrastructure.
+- Reproducible performance measurement.
 
-## Get started
+## Core components
 
-Run these commands in a terminal:
+### Compiler
 
-```sh
-curl -fsSL https://github.com/crossberry-in/laxi/raw/HEAD/tools/install/install.sh | sh
-export PATH="$HOME/.laxi/bin:$PATH"
+The compiler provides workflows for source analysis, compilation, execution, testing, and development. Documented command areas include:
 
-laxi new hello && cd hello
-laxi test
-laxi run
-```
+| Command | Purpose |
+| --- | --- |
+| `new` | Create projects |
+| `load` | Load project information |
+| `check` | Validate source code |
+| `lint` | Inspect code quality |
+| `test` | Run tests |
+| `bench` | Run benchmarks |
+| `show` | Display compiler or project information |
+| `build` | Build programs |
+| `run` | Execute programs |
+| `profile` | Inspect performance |
+| `pkg` | Package operations |
+| `cache` | Cache management |
+| `toolchain` | Toolchain management |
+| `update` | Update workflows |
+| `lsp` | Language-server functionality |
 
-Or paste this prompt into your coding agent:
+See [compiler/README.md](compiler/README.md) and the command documentation for exact options.
+
+### Ownership analysis
+
+The ownership checker diagnoses issues involving moved values, borrowing and loans, call-related loans, escaping references, worker captures, and related ownership violations.
+
+Ownership analysis is actively developed. It should not be interpreted as a complete formal proof of memory safety.
+
+### BIR verification
+
+The compiler includes a layered BIR verifier. Documented verification areas include:
+
+- Control-flow graph validation and dominator analysis.
+- SSA definition validation.
+- Structural and type checks.
+- Bounds and arithmetic proof checks.
+- Verification memoization.
+
+The verifier is intended to detect invalid intermediate representations before later compilation stages.
+
+### Runtime and standard library
+
+The runtime includes buffer allocation, synchronization primitives, work-stealing task scheduling, filesystem operations, and platform-specific runtime paths.
+
+The native scheduler uses a work-stealing design based on Chase–Lev deque concepts. Runtime allocation includes size-class caching and configurable diagnostic options.
+
+### Native code generation
+
+A shared type-layout implementation provides a common basis for type sizes, alignments, field offsets, pointer widths, ABI classification, and LLVM type representation.
+
+Native compilation also includes object caching and compiler-input tracking.
+
+### Storage
+
+The `compiler/store_v2` subsystem includes a write-ahead logging implementation with checksummed, predecessor-linked frames and commit tracking through HEAD.
+
+### Packages
+
+The repository includes packages covering areas such as core functionality, HTTP, TLS, SQLite, verification, UI, and cryptography. Consult each package's README for its current API and maturity.
+
+## Repository structure
 
 ```text
-Set up Laxi from https://github.com/crossberry-in/laxi and read its skill.
+laxi/
+├── .github/
+│   └── workflows/
+├── apps/
+├── bench/
+├── compiler/
+│   ├── own/
+│   ├── prove/
+│   ├── query/
+│   ├── store_v2/
+│   ├── drive/
+│   ├── codegen/
+│   └── emit/
+├── docs/
+│   └── guide/
+├── pkg/
+│   ├── core/
+│   ├── http/
+│   ├── tls/
+│   ├── ui/
+│   ├── bsqlite/
+│   └── verify/
+├── std/
+│   ├── crypto/
+│   ├── rt/
+│   └── sys/
+├── tools/
+├── package.laxi
+└── workspace.laxi
 ```
 
-| Platform | Needs |
-|---|---|
-| macOS 15+ on Apple Silicon | Xcode Command Line Tools |
-| Linux x86-64 | glibc 2.27+, Clang 16+, an Intel Haswell or AMD Zen CPU or newer |
-| Linux arm64 | glibc 2.27+, Clang 16+, an AWS Graviton2 or Raspberry Pi 5 CPU or newer |
-| Windows 10/11 x86-64 | Experimental, see the [Windows guide](docs/windows-bootstrap.md) |
+This is a representative directory map, not an exhaustive listing.
 
-To build for older CPUs, set `LAXI_CPU=generic`. WebAssembly builds need `wasm-ld`. See [`docs/targets.md`](docs/targets.md) for all `--target` values.
+## Getting started
 
-On macOS and Linux, `laxi update` installs the latest release, and Laxi downloads the compiler version a project pins if you don't have it. On Windows, run the installer again. To migrate a project across releases on macOS or Linux, run `laxi rewrite --to X.Y.Z` (preview; add `--apply` to write); see `laxi guide upgrading`. Laxi sends no usage data and never checks for updates by itself.
+### Clone
 
-Starting in v0.0.23, Laxi keeps its cache outside your projects, in `~/.cache/laxi` (`%LOCALAPPDATA%\laxi\cache` on Windows). See [how to move, limit or clear it](docs/compiler-workflow.md#the-cache).
-
-## Examples
-
-Paste an example at the end of `main.laxi` in the `hello` project and run `laxi test`.
-
-### Replace a service in a test
-
-`provide` gives `page_size` an in-memory file system for this test.
-
-```rust
-fn page_size() -> u64 needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("page_size.txt") ?? ""
-    std.num.parse_u64(text.trim()) ?? 25
-}
-
-test "read the page size from a file" {
-    provide { std.sys.MemFs } {
-        std.sys.write_text("page_size.txt", "50\n")?
-        assert page_size() == 50
-    }
-}
+```bash
+git clone https://github.com/crossberry-in/laxi.git
+cd laxi
 ```
 
-### Find a pagination error
+### Read the documentation
 
-This property test fails because `page_count` rounds down when the last page is partly full.
+Recommended starting points:
 
-```rust
-fn page_count(rows: u64) -> u64 { rows / 25 }
+- [Compiler overview](compiler/README.md)
+- [Package guide](docs/guide/packages.md)
+- [Effects guide](docs/guide/effects.md)
+- [Performance guide](docs/guide/perf.md)
+- [Compilation targets](docs/targets.md)
+- [Language defaults](docs/laxi-defaults.md)
+- [Compiler invariants](docs/invariants.md)
+- [Coding style](docs/style.md)
+- [Release process](docs/releasing.md)
 
-test "all rows fit on the pages" (seed: u64, mut random: std.Tape) {
-    let rows = random.pick(1000)
-    assert page_count(rows) * 25 >= rows
-}
-```
+### Build and test
 
-With seed 0, `laxi test` shrinks the input from 535 rows to 1 row. Running the printed `--replay` command shows `assertion_failed: 0 < 1`.
+Follow the installation, build, and test instructions documented for the compiler version you are using. The exact commands and supported targets may change during development; consult the repository documentation rather than assuming a command is available in every release.
 
-### Race two requests
+## Development principles
 
-`race` takes the first result, cancels the other simulated request and waits for it to stop.
+1. Correctness before optimization.
+2. Explicit ownership and effects.
+3. Verifiable intermediate representations.
+4. Consistent ABI and type layouts.
+5. Measurable runtime performance.
+6. Reproducible builds.
+7. Clear package boundaries.
+8. Transparent security limitations.
 
-```rust
-test "the faster replica responds first" {
-    provide { std.tasks.Tasks.Deterministic } {
-        let source = race {
-            { std.tasks.sleep(std.time.millis(40))?; "primary" },
-            { std.tasks.sleep(std.time.millis(10))?; "replica" },
-        }
-        assert source == "replica"
-    }
-}
-```
+## Security
 
-## Batteries included
+Security-sensitive components require independent review before production use. Important limitations documented by this repository include:
 
-Laxi has its own libraries for native UI, databases, networking, data formats, compression and more. They live in the same repository as the compiler.
+- Ownership checking does not guarantee that every unsafe program is rejected.
+- Cryptographic implementations have not completed an independent security audit.
+- The TLS implementation is not recommended for production pending independent audit.
+- `std.Map` uses predictable hashing; use `std.SecureMap` for untrusted keys.
+- Enabling FFI does not create a sandbox; native code runs with process privileges.
+- Runtime traps may bypass deferred cleanup. Do not rely only on `defer` to wipe secrets.
 
-### Native apps
+Read [SECURITY.md](.github/SECURITY.md) for security reporting guidance and the security documentation for component-specific limitations.
 
-The `ui` library draws native windows on the GPU and includes controls, layout, text and animation.
+## Performance and benchmarks
 
-<img src="docs/assets/ui.png" alt="A release checklist app with four switches, a progress bar and a Publish button" width="400">
+LAXI includes benchmark infrastructure for compiler and runtime measurements. Useful benchmark reports should include:
 
-This code draws the switches and the button, and handles their clicks. The [whole app](pkg/ui/examples/checklist.laxi) is 59 lines.
+- Reproducible workloads and correctness checks.
+- Multiple measurement runs.
+- Median and average measurements.
+- Platform and toolchain information.
+- A clearly identified baseline.
 
-```rust
-v.col("card", ui.Box { style: card }) { mut v =>
-    for i in 0..4u64 {
-        if i > 0 { ui.kit.divider_h(mut v, "d${i}", .Dark) }
-        ui.kit.switch(mut v, ITEMS[i], ITEMS[i], s.done[i], .Toggle(i), .Dark)
-    }
-}
-ui.kit.button(mut v, "publish", label, btn, .Dark, .Publish)
-```
+Benchmark results are workload- and environment-dependent. Do not treat a single result as a universal performance claim.
 
-```rust
-fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg {
-        .Toggle(i) => { s.done[i] = !s.done[i]; s.published = false }
-        .Publish => s.published = true
-    }
-    move cmds
-}
-```
+## Contributing
 
-To run the app:
+Contributions are welcome. Before submitting changes:
 
-```sh
-git clone https://github.com/crossberry-in/laxi && cd laxi
-laxi run ui.checklist.main
-```
+1. Read the coding conventions and compiler invariants.
+2. Add or update tests for behavior changes.
+3. Run the relevant validation workflow.
+4. Document known limitations.
+5. Avoid describing unverified functionality as complete.
 
-On macOS, `ui` needs Xcode Command Line Tools 16.3 or newer. On Linux, it needs Clang 19 or newer, a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and the development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig. Browser apps use the separate [`ui.web`](pkg/ui/web/) package.
+## Project status
 
-### SQL
-
-`sql` maps query results to structs. This example uses `bsqlite`, a SQLite implementation written in Laxi. There is also a PostgreSQL client. To use it in a project, [add the packages](docs/guide/packages.md) `sql` and `sql.sqlite`.
-
-```rust
-@derive(sql.Row)
-struct Order { customer: str, total: i64 }
-
-test "find orders over 100" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
-        sql.exec_script("CREATE TABLE orders(customer TEXT, total INTEGER)")?
-        let _ = sql.exec(
-            "INSERT INTO orders(customer, total) VALUES(?, ?), (?, ?)",
-            [sql.text("Acme"), sql.int(45), sql.text("Beacon"), sql.int(180)],
-        )?
-        let query = "SELECT customer, total FROM orders WHERE total > ?"
-        let rows = sql.query_as<Order>(query, [sql.int(100)])?
-        assert rows.len() == 1 && rows[0].customer == "Beacon"
-    }
-}
-```
-
-### HTTP and JSON
-
-`@derive(http.Api)` generates a router and a client from one definition. The test calls the API without opening a socket. This example needs the `http` package.
-
-```rust
-@derive(std.Json, Eq, Show)
-struct User { id: i64, name: str }
-
-@derive(http.Api)
-service Users {
-    @http.get(path: "/users/{id}")
-    fn get(id: i64) -> User
-}
-
-layer Users.Live: Users {
-    fn get(id: i64) -> User { User { id, name: "Ada" } }
-}
-
-test "get a user" {
-    provide { Users.Live, Users.Http.App, http.Call.Loopback } {
-        assert Users.Http.Client { base: "http://local" }.get(42)?.name == "Ada"
-    }
-}
-```
-
-### More libraries
-
-| Area | Packages |
-|---|---|
-| Apps and terminals | [`ui`](pkg/ui/), [`tui`](pkg/tui/), [`terminal`](pkg/terminal/), [`vt`](pkg/vt/), [`motion`](pkg/motion/) |
-| Databases | [`sql`](pkg/sql/), [`bsqlite`](pkg/bsqlite/), [`pg`](pkg/pg/), [`redis`](pkg/redis/), [`kv`](pkg/kv/) |
-| Networking and monitoring | [`http`](pkg/http/), [`grpc`](pkg/grpc/), [`jsonrpc`](pkg/jsonrpc/), [`otel`](pkg/otel/), [`metrics`](pkg/metrics/) |
-| Data formats | [`toml`](pkg/toml/), [`yaml`](pkg/yaml/), [`csv`](pkg/csv/), [`cbor`](pkg/cbor/), [`msgpack`](pkg/msgpack/), [`proto`](pkg/proto/), [`md`](pkg/md/) |
-| Compression and archives | [`std.compress`](std/compress/) (deflate, gzip, zstd), [`lz4`](pkg/lz4/), [`xz`](pkg/xz/), [`snappy`](pkg/snappy/), [`zip`](pkg/zip/), [`tar`](pkg/tar/) |
-| Text | [`regex`](pkg/regex/), [`diff`](pkg/diff/), [`fuzzy`](pkg/fuzzy/), [`syntax`](pkg/syntax/) |
-| Images, audio and math | [`image`](pkg/image/), [`audio`](pkg/audio/), [`color`](pkg/color/), [`math`](pkg/math/) |
-
-### Tools
-
-The `laxi` command builds, checks, lints, tests, benchmarks and profiles code. It also manages packages and includes a language server. [Editor support](editors/README.md) covers VS Code, Zed, Neovim and Sublime Text.
+LAXI is under active development. Compiler behavior, package APIs, and target support may evolve. Check the current source, documentation, and release notes before relying on a feature in production.
 
 ## Repository
 
-| Directory | Contents |
-|---|---|
-| [`examples/`](examples/README.md) | Small programs |
-| [`apps/`](apps/) | Applications including [`bgrep`](apps/bgrep/), [`bfd`](apps/bfd/) and [`bjq`](apps/bjq/) |
-| [`std/`](std/) | Standard library |
-| [`pkg/`](pkg/) | First-party packages |
-| [`editors/`](editors/README.md) | Editor setup for VS Code, Zed, Neovim and Sublime Text |
-| [`compiler/`](compiler/) | Self-hosting compiler |
-| [`bench/wasm/`](bench/wasm/README.md) | WebAssembly benchmarks |
-| [`skills/laxi/`](skills/laxi/SKILL.md) | Instructions for coding agents |
+- **Source:** https://github.com/crossberry-in/laxi
+- **Issues:** https://github.com/crossberry-in/laxi/issues
 
-## Issues and license
+## License
 
-Bug reports and ideas are welcome in [issues](https://github.com/crossberry-in/laxi/issues). We're not taking outside pull requests. Report security problems [privately](.github/SECURITY.md).
+See the repository's [LICENSE](LICENSE) file for the applicable license and terms.
 
-Laxi is [MIT licensed](LICENSE).
+---
+
+<p align="center">
+  <strong>LAXI</strong><br>
+  Building reliable systems through compiler engineering.
+</p>
+
+
+## CLI commands
+
+The compiler driver executable is named `laxi`. The command parser defines the following subcommands.
+
+### Help and version
+
+```bash
+laxi --help
+laxi --help-all
+laxi --version
+laxi <command> -h
+```
+
+### Project and source commands
+
+```bash
+laxi new [PATH] [--name PKG] [--lib | --workspace]
+laxi load [--stage-only] DIR
+laxi check [PATH|SYM...]
+laxi lint [--fix [--dry-run]] [--dead] [NAME|FILE...]
+laxi show [--sig | --docs | --callers | --expanded] SYM...
+laxi map [PATH|GLOB...] [--sig] [--docs] [--deps] [--hotspots] [--smells]
+laxi guide [topic|list]
+laxi rewrite --list
+```
+
+### Build and execution
+
+```bash
+laxi build [ENTRY] [-o OUT] [--dev | --release]
+laxi build [ENTRY] --target TRIPLE
+laxi build [ENTRY] --emit exe
+laxi run [ENTRY | FILE.laxi] [-- ARGS...]
+```
+
+Build options also include optimization levels (`--opt`), LTO (`--lto`), PGO (`--pgo`), symbols, sanitizers, and target selection. Check `laxi build -h` for the full version-specific syntax.
+
+### Tests and benchmarks
+
+```bash
+laxi test [TARGET...]
+laxi test --list
+laxi test --failed
+laxi test --last
+laxi test --release
+laxi test --engine vm
+laxi bench [FILE|DIR|NAME...]
+laxi bench --samples 20
+```
+
+Test options include filtering (`-k`), tags, fail-fast, sanitizers, fuzzing, replay, timeouts, and output controls. Benchmark options include sample count, warmup duration, comparison references, and saving results.
+
+### Profiling
+
+```bash
+laxi profile [ENTRY|TARGET...]
+laxi profile --sample
+laxi profile --alloc
+laxi profile --heap-live
+laxi profile --asm
+```
+
+### Packages, cache, and toolchains
+
+```bash
+laxi pkg add PACKAGE
+laxi pkg remove PACKAGE
+laxi pkg update
+laxi pkg lock
+laxi pkg fetch
+laxi pkg why PACKAGE
+laxi pkg info PACKAGE
+laxi pkg search QUERY
+
+laxi cache prune [--max-gb N] [--dry-run]
+
+laxi toolchain install VERSION
+laxi toolchain list
+laxi toolchain default VERSION
+laxi toolchain use VERSION
+
+laxi update [--check] [--offline]
+```
+
+### Language server
+
+```bash
+laxi lsp
+laxi lsp --stdio
+```
+
+### Global options
+
+The CLI supports global options including:
+
+- `--db DIR` — select the project database.
+- `--slot NAME` — select a store slot.
+- `--store-branch NAME` — select a store branch where supported.
+- `--json` or `--format=json` — request JSON output for supported commands.
+- `--color WHEN` / `--no-color` — control colored output.
+- `--frozen` — disable workspace changes where supported.
+- `--read-only-store` — open the store read-only.
+- `--self-profile` / `--self-profile-json` — report command timing.
+- `--all-errors` — request expanded diagnostics.
+
+Not every global option applies to every command. Use `laxi <command> -h` to see the accepted options for that command.
