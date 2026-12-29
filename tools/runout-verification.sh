@@ -30,10 +30,14 @@ wf_escape() { # escape a string for a workflow command value
   printf '%s' "$s"
 }
 
-fail_with_log() { # phase logfile — emit the log tail as an error annotation, then exit 1
+fail_with_log() { # phase logfile — emit first diagnostics + tail as an error annotation, then exit 1
   local phase=$1 log=$2
   local tail_text
-  tail_text=$(tail -n 30 "$log" 2>/dev/null | cut -c1-300)
+  tail_text=$({
+    grep -m 30 -E 'rejected|error:|Error|failed' "$log" 2>/dev/null
+    echo '...[tail]...'
+    tail -n 8 "$log" 2>/dev/null
+  } | cut -c1-300)
   echo "::error::FAILED phase=$phase :: $(wf_escape "$tail_text")"
   exit 1
 }
